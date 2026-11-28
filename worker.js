@@ -1,0 +1,2599 @@
+/**
+ * Meamil - 域名邮箱管理
+ * Cloudflare Workers + D1（接口层）+ Static Assets（管理界面静态资源）
+ *
+ * 目录结构：
+ *   worker.js   —— 本文件，只写接口：/api/*、收信处理、公开查询页（/<查询码>）
+ *   src/        —— 管理界面源码（index.html 模板 + admin.css + admin.js + _headers）
+ *   build.mjs   —— 构建脚本：esbuild 压缩 + 内容哈希文件名 → 输出到 public/
+ *   public/     —— 构建产物，由 Cloudflare 边缘直接提供，不消耗 Worker 请求额度
+ *
+ * 部署（wrangler 命令行或 GitHub 仓库 xzek/meamil 集成自动部署）：
+ *   1. npm install && npm run build   （wrangler deploy 时自动执行，无需手动）
+ *   2. npx wrangler deploy
+ *   3. D1 数据库 meamil 自动创建并绑定（wrangler.toml 已配置）
+ *   4. Email Routing：把域名的收信路由（如 *@your-domain.com）指向该 Worker
+ *   5. 访问 https://<worker域名>/ 进入管理后台（index.html 由静态资源直接输出）
+ *
+ * 数据表在首次请求时自动创建，无需手动执行 SQL。
+ * 所有配置（用户名/密码/域名/时区等）均保存在 D1 中。
+ * 默认管理账号：admin / 123456
+ */
+
+export default {
+  async fetch(request, env, ctx) {
+    if (!env.db) {
+      return json({ error: '缺少 D1 绑定：请将数据库 meamil 绑定为变量名 db' }, 500);
+    }
+    const url = new URL(request.url);
+    // 收码 API 兼容层（29 条公开路由）：命中即处理；
+    // GET /api/settings 与后台设置接口同名，不带 key 凭据时回落给 handleApi；
+    // 根路径 GET / 带收码凭据（?key=*** 全库接码入口，mymail-api 风格纯文本），不带凭据仍是管理页
+    if (recvIsApiPath(url.pathname) || (url.pathname === '/' && recvExtractKey(request, url))) {
+      await ensureDB(env.db);
+      const recvResp = await recvFetch(request, env, url);
+      if (recvResp) return recvResp;
+    }
+    if (url.pathname.startsWith('/api/')) {
+      await ensureDB(env.db);
+      return handleApi(request, env, url);
+    }
+    // 公开查询页：/<查询码> 免登录查看对应邮箱的邮件
+    if (url.pathname.length > 1) {
+      const code = decodeURIComponent(url.pathname.slice(1));
+      if (/^[A-Za-z0-9_-]{4,32}$/.test(code)) {
+        await ensureDB(env.db);
+        return renderPublicMailbox(env.db, code, url.searchParams.get('m'));
+      }
+    }
+    // 兜底：先按原样透传静态资源（/assets/*、favicon 等），未命中再回管理页壳
+    // （旧链接/直达路径/SPA 路由）。这样无论 run_worker_first 命中范围多大都不会误吞资源。
+    if (env.ASSETS) {
+      const asset = await env.ASSETS.fetch(request);
+      if (asset && asset.status !== 404) return asset;
+      return env.ASSETS.fetch(new URL('/index.html', request.url));
+    }
+    return new Response('Not Found', { status: 404 });
+  },
+
+  async email(message, env, ctx) {
+    if (!env.db) return;
+    try {
+      await ensureDB(env.db);
+      const to = (message.to || '').toLowerCase().trim();
+      const domain = to.split('@')[1] || '';
+      const dom = await env.db
+        .prepare('SELECT id FROM domains WHERE domain = ? AND status = 1')
+        .bind(domain)
+        .first();
+      if (!dom) return; // 域名未登记，直接丢弃
+      const mb = await env.db
+        .prepare('SELECT id, status FROM mailboxes WHERE address = ?')
+        .bind(to)
+        .first();
+      if (mb && mb.status === 0) return; // 邮箱已停用
+      if (!mb) {
+        // 通配开关关闭：仅全部邮箱中的地址可收信
+        const wildcard = await getSetting(env.db, 'wildcard', '1');
+        if (wildcard !== '1') return;
+        // 通配自动建号：未登记地址自动加入全部邮箱并生成唯一查询码
+        const code = (await genQueryCode(env.db)) || randCode(QUERY_CODE_LEN);
+        await env.db
+          .prepare('INSERT OR IGNORE INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
+          .bind(to, 1, nowISO(), code)
+          .run();
+        await logActivity(env.db, 'mailbox', '来信自动创建邮箱 ' + to + '（查询码 ' + code + '）');
+      }
+
+      const raw = await new Response(message.raw).text();
+      const p = parseEmail(raw);
+      const fromAddr = (p.from.address || message.from || '').toLowerCase();
+      await env.db
+        .prepare(
+          'INSERT INTO emails (mailbox, from_name, from_addr, to_addr, subject, preview, body_html, body_text, raw_src, received_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
+        )
+        .bind(
+          to,
+          p.from.name || '',
+          fromAddr,
+          to,
+          p.subject,
+          p.preview,
+          p.html.slice(0, 100000),
+          p.text.slice(0, 20000),
+          raw.slice(0, 200000),
+          new Date().toISOString()
+        )
+        .run();
+      await logActivity(env.db, 'mail', '收到来自 ' + (fromAddr || '未知发件人') + ' 的邮件：' + p.subject);
+      // 顺手清理过期邮件，防止 D1 存储无限增长（不阻塞收信）
+      if (ctx && ctx.waitUntil) ctx.waitUntil(cleanupExpired(env.db).catch(() => {}));
+    } catch (e) {
+      console.error('email handler error:', e && e.message);
+    }
+  },
+};
+
+/* ---------------- 基础工具 ---------------- */
+
+function json(data, status, extraHeaders) {
+  const headers = { 'content-type': 'application/json; charset=utf-8' };
+  if (extraHeaders) Object.assign(headers, extraHeaders);
+  return new Response(JSON.stringify(data), { status: status || 200, headers });
+}
+
+function nowISO() {
+  return new Date().toISOString();
+}
+
+async function sha256Hex(str) {
+  const buf = new TextEncoder().encode(str);
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hmacSign(secret, data) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function randomHex(bytes) {
+  const arr = new Uint8Array(bytes);
+  crypto.getRandomValues(arr);
+  return [...arr].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const QUERY_CODE_LEN = 20; // 查询码固定 20 位
+const CODE_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const RESERVED_CODES = new Set([
+  // 与静态资源路径冲突的保留字，禁止作为查询码
+  'index',
+  'assets',
+  // 与收码 API 兼容层单段路由冲突的保留字（/mails 等会被 API 接管，查信页需避开）
+  'mails',
+  'messages',
+  'settings',
+  'new_address',
+  'parsed_mails',
+  'parsed_mail',
+  'search',
+  'batchdelete',
+]);
+
+function randStr(len, chars) {
+  chars = chars || CODE_CHARS;
+  let out = '';
+  const limit = 256 - (256 % chars.length); // 拒绝采样，避免取模偏置
+  while (out.length < len) {
+    const arr = new Uint8Array(len - out.length);
+    crypto.getRandomValues(arr);
+    for (const b of arr) {
+      if (b < limit) out += chars[b % chars.length];
+      if (out.length === len) break;
+    }
+  }
+  return out;
+}
+
+function randCode(len) {
+  // 查询码随机段：大写字母+数字（全局唯一由 genQueryCode 保证）
+  return randStr(len == null ? QUERY_CODE_LEN : len);
+}
+
+function randDigits(len) {
+  // 随机数字串（随机生成邮箱时的本地部分）
+  return randStr(len, '0123456789');
+}
+
+function randInt(min, max) {
+  // [min, max] 闭区间随机整数
+  if (max <= min) return min;
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return min + (arr[0] % (max - min + 1));
+}
+
+const LOWER_CHARS = 'abcdefghijklmnopqrstuvwxyz';
+const ALNUM_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; // 收码 API key 自动生
+
+/* 邮箱本地部分（前缀）随机生成：
+   mixed          混合：字母+数字随机（默认）
+   letters        纯字母（小写 a-z）
+   digits         纯数字
+   letters-digits 前字母+数字（对半拆，多的一位给字母）
+   digits-letters 前数字+字母（对半拆，多的一位给数字） */
+function randLocalPart(type, len) {
+  const half = Math.ceil(len / 2);
+  switch (type) {
+    case 'letters':
+      return randStr(len, LOWER_CHARS);
+    case 'digits':
+      return randDigits(len);
+    case 'letters-digits':
+      return randStr(half, LOWER_CHARS) + randDigits(len - half);
+    case 'digits-letters':
+      return randDigits(half) + randStr(len - half, LOWER_CHARS);
+    default:
+      return randStr(len, LOWER_CHARS + '0123456789'); // mixed
+  }
+}
+
+/* 生成 20 位大写字母+数字查询码（全局唯一）。
+   prefix 可选：前缀原样保留，随机段补齐到 20 位为止；
+   seen 为本批次已用查询码集合（可选）。
+   返回 null 表示无法生成唯一码（如前缀占满 20 位且已被占用） */
+async function genQueryCode(db, prefix, seen) {
+  const pre = String(prefix || '').trim().slice(0, QUERY_CODE_LEN);
+  const fixed = pre.length >= QUERY_CODE_LEN;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const code = fixed ? pre : pre + randCode(QUERY_CODE_LEN - pre.length);
+    if (seen && seen.has(code)) {
+      if (fixed) return null;
+      continue;
+    }
+    const dup = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ?').bind(code).first();
+    if (!dup) return code;
+    if (fixed) return null;
+  }
+  return null;
+}
+
+/* ---------------- 数据库初始化（自动建表 + 初始数据写入 D1） ---------------- */
+
+async function initDB(db) {
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)'),
+    db.prepare(
+      'CREATE TABLE IF NOT EXISTS domains (id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT, nameservers TEXT, cf_zone_id TEXT, active INTEGER DEFAULT 0, route_status INTEGER DEFAULT 0, https_on INTEGER DEFAULT 0)'
+    ),
+    db.prepare(
+      'CREATE TABLE IF NOT EXISTS mailboxes (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT)'
+    ),
+    db.prepare(
+      'CREATE TABLE IF NOT EXISTS emails (id INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT, from_name TEXT, from_addr TEXT, to_addr TEXT, subject TEXT, preview TEXT, body_html TEXT, body_text TEXT, received_at TEXT)'
+    ),
+    db.prepare(
+      'CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, detail TEXT, created_at TEXT)'
+    ),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_to ON emails (to_addr)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_time ON emails (received_at)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_to_time ON emails (to_addr, received_at)'),
+  ]);
+  const has = await db.prepare('SELECT value FROM settings WHERE key = ?').bind('username').first();
+  if (!has) {
+    await db.batch([
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('username', 'admin'),
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('password', await sha256Hex('123456')),
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('secret', randomHex(32)),
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('mailTime', 'original'),
+    ]);
+    await logActivity(db, 'system', '系统初始化完成，默认账号 admin / 123456');
+  }
+  // 旧库兼容：补充新列（已存在则忽略）。仅当 schema 版本不足时执行，
+  // 避免每次启动都白跑 6 次注定失败的 ALTER 往返
+  const verRow = await db.prepare('SELECT value FROM settings WHERE key = ?').bind('schema_ver').first();
+  const schemaVer = verRow ? (parseInt(verRow.value, 10) || 0) : 0;
+  if (schemaVer < 2) {
+    const alters = [
+      'ALTER TABLE emails ADD COLUMN raw_src TEXT',
+      'ALTER TABLE mailboxes ADD COLUMN query_code TEXT',
+      'ALTER TABLE domains ADD COLUMN nameservers TEXT',
+      'ALTER TABLE domains ADD COLUMN cf_zone_id TEXT',
+      'ALTER TABLE domains ADD COLUMN active INTEGER DEFAULT 0',
+      'ALTER TABLE domains ADD COLUMN route_status INTEGER DEFAULT 0',
+    ];
+    for (const sql of alters) {
+      try { await db.prepare(sql).run(); } catch (e) {}
+    }
+    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '2').run();
+  }
+  if (schemaVer < 3) {
+    try {
+      await db.prepare('ALTER TABLE domains ADD COLUMN https_on INTEGER DEFAULT 0').run();
+    } catch (e) {}
+    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '3').run();
+  }
+  // 该索引依赖 query_code 列，必须在上方 ALTER 之后创建（IF NOT EXISTS 幂等）
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_mailboxes_code ON mailboxes (query_code)').run();
+}
+
+/* ---------------- 邮件保留期：自动清理旧邮件，防止撑爆 D1 ---------------- */
+async function cleanupExpired(db) {
+  const days = parseInt(await getSetting(db, 'retentionDays', '30'), 10) || 0;
+  if (days > 0) {
+    const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+    await db.prepare('DELETE FROM emails WHERE received_at < ?').bind(cutoff).run();
+  }
+  // 活动日志只保留最近 500 条，避免无限膨胀
+  await db.prepare('DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT 500)').run();
+}
+
+/* ---------------- DB 懒初始化：每个 isolate 仅执行一次，并发请求共享 ---------------- */
+let dbReady = null;
+function ensureDB(db) {
+  if (!dbReady) {
+    dbReady = initDB(db).catch((e) => {
+      dbReady = null; // 初始化失败时下次请求可重试
+      throw e;
+    });
+  }
+  return dbReady;
+}
+
+async function getSetting(db, key, def) {
+  const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+  return row ? row.value : def;
+}
+
+async function setSetting(db, key, value) {
+  await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(key, value).run();
+}
+
+async function logActivity(db, type, detail) {
+  await db.prepare('INSERT INTO activity (type, detail, created_at) VALUES (?,?,?)').bind(type, detail, nowISO()).run();
+}
+
+/* ---------------- 会话（HMAC 签名 Cookie，密钥存 D1） ---------------- */
+
+async function createSession(db, username) {
+  const secret = await getSetting(db, 'secret', '');
+  const exp = Date.now() + 7 * 24 * 3600 * 1000;
+  const payload = username + '|' + exp;
+  const sig = await hmacSign(secret, payload);
+  return btoa(payload + '|' + sig);
+}
+
+async function verifySession(db, cookieHeader) {
+  if (!cookieHeader) return null;
+  const m = cookieHeader.match(/(?:^|;\s*)meamil_session=([^;]+)/);
+  if (!m) return null;
+  try {
+    const raw = atob(m[1]);
+    const idx = raw.lastIndexOf('|');
+    const sig = raw.slice(idx + 1);
+    const payload = raw.slice(0, idx);
+    const secret = await getSetting(db, 'secret', '');
+    const expect = await hmacSign(secret, payload);
+    if (sig !== expect) return null;
+    const parts = payload.split('|');
+    const exp = parseInt(parts[1], 10);
+    if (!exp || exp < Date.now()) return null;
+    return parts[0];
+  } catch (e) {
+    return null;
+  }
+}
+
+function sessionCookie(token) {
+  return 'meamil_session=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800';
+}
+
+/* ---------------- 登录图片验证码（无状态，HMAC 签名，无需建表） ---------------- */
+const CAPTCHA_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // 去掉易混的 0/O/1/I/L
+const CAPTCHA_TTL_MS = 5 * 60 * 1000; // 有效期 5 分钟
+
+function captchaDataUrl(svg) {
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+// 生成验证码图片（SVG，含干扰线/干扰点/旋转字符）
+function makeCaptchaSvg(code) {
+  const w = 132, h = 44;
+  let s = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">';
+  s += '<rect width="100%" height="100%" fill="#eef2f8"/>';
+  for (let i = 0; i < 5; i++) {
+    s += '<line x1="' + randInt(0, w) + '" y1="' + randInt(0, h) + '" x2="' + randInt(0, w) + '" y2="' + randInt(0, h) + '" stroke="#9db2d6" stroke-width="1" opacity="0.55"/>';
+  }
+  for (let i = 0; i < 20; i++) {
+    s += '<circle cx="' + randInt(0, w) + '" cy="' + randInt(0, h) + '" r="1.5" fill="#7c93c2" opacity="0.7"/>';
+  }
+  const colors = ['#2f54eb', '#f53f3f', '#00a854', '#d46b08', '#722ed1'];
+  const step = w / (code.length + 1);
+  for (let i = 0; i < code.length; i++) {
+    const x = step * (i + 1);
+    const y = h / 2 + randInt(-5, 5);
+    const rot = randInt(-24, 24);
+    const color = colors[randInt(0, colors.length - 1)];
+    s += '<text x="' + x + '" y="' + y + '" font-family="Arial, sans-serif" font-size="' + randInt(26, 32) + '" font-weight="bold" fill="' + color + '" text-anchor="middle" dominant-baseline="central" transform="rotate(' + rot + ' ' + x + ' ' + y + ')">' + code[i] + '</text>';
+  }
+  s += '</svg>';
+  return s;
+}
+
+// 把「答案哈希 + 过期时间」签名打包成 token，客户端只拿到哈希，无法反推答案
+async function signCaptcha(secret, codeHash, exp) {
+  const payload = codeHash + '|' + exp;
+  const sig = await hmacSign(secret, payload);
+  return btoa(payload + '|' + sig);
+}
+
+// 校验：签名有效 + 未过期 + 答案哈希匹配（大小写不敏感）
+async function verifyCaptcha(secret, token, answer) {
+  try {
+    const raw = atob(String(token || ''));
+    const i = raw.lastIndexOf('|');
+    const sig = raw.slice(i + 1);
+    const payload = raw.slice(0, i);
+    const j = payload.lastIndexOf('|');
+    const codeHash = payload.slice(0, j);
+    const exp = parseInt(payload.slice(j + 1), 10);
+    if (!exp || Date.now() > exp) return false;
+    if ((await hmacSign(secret, payload)) !== sig) return false;
+    return (await sha256Hex(String(answer || '').trim().toLowerCase())) === codeHash;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* ---------------- Cloudflare API 对接（托管域名 / 名称服务器 / 邮件路由） ---------------- */
+
+const CF_API = 'https://api.cloudflare.com/client/v4';
+// Cloudflare 免费计划（Free Website）ID，添加域名时自动选用
+const CF_FREE_PLAN_ID = '0feeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+
+function maskToken(token) {
+  if (!token) return '';
+  if (token.length <= 10) return token.slice(0, 2) + '******';
+  return token.slice(0, 6) + '******' + token.slice(-4);
+}
+
+function cfErrorHint(msg) {
+  const m = String(msg || '');
+  if (/account\.zone\.create/i.test(m)) {
+    return 'Token 缺少「区域创建」权限：请编辑 Token 权限，添加 区域（Zone）→ 创建（Create），区域范围选所有区域';
+  }
+  if (/permission|not allowed|authoriz/i.test(m) && /email|routing|rule/i.test(m)) {
+    return 'Token 缺少「Email Routing Rules: Write」权限：请编辑 Token 权限，在 Email & Messaging 组勾上 Email Routing Rules → Write';
+  }
+  if (/permission|not allowed|authoriz/i.test(m) && /settings|https/i.test(m)) {
+    return 'Token 缺少「Zone Settings: Edit」权限：请编辑 Token 权限，添加 区域（Zone）→ 区域设置（Zone Settings）→ 编辑（Edit），用于自动开启「始终使用 HTTPS」';
+  }
+  return m;
+}
+
+function nsText(list) {
+  return (Array.isArray(list) ? list : []).map((x) => String(x || '').trim()).filter(Boolean).join('\n');
+}
+
+async function cfFetch(token, path, opts) {
+  opts = opts || {};
+  let res;
+  try {
+    res = await fetch(CF_API + path, {
+      method: opts.method || 'GET',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json',
+      },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) {
+    return { ok: false, status: 0, error: 'Cloudflare 接口网络错误：' + ((e && e.message) || '') };
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (e) {}
+  if (!data || data.success !== true) {
+    const msg =
+      (data && data.errors && data.errors.length && data.errors.map((x) => x.message).join('; ')) ||
+      'Cloudflare 接口返回异常（HTTP ' + res.status + '）';
+    return { ok: false, status: res.status, error: msg, data };
+  }
+  return { ok: true, status: res.status, result: data.result, data };
+}
+
+async function cfVerifyToken(token) {
+  // 用户 API 令牌：/user/tokens/verify
+  const r = await cfFetch(token, '/user/tokens/verify');
+  if (r.ok) return r;
+  // 账户 API 令牌（cfat_ 开头）：/user 端点不认，改用账户端点校验
+  const a = await cfFetch(token, '/accounts');
+  if (a.ok && Array.isArray(a.result)) {
+    if (a.result.length) {
+      const v = await cfFetch(token, '/accounts/' + a.result[0].id + '/tokens/verify');
+      if (v.ok) return v;
+    }
+    // 能正常读账户就说明 Token 有效
+    return { ok: true, status: 200, result: { status: 'active' }, data: null };
+  }
+  // 最后用区域列表探测：仅 zone 权限的令牌也能通过
+  const z = await cfFetch(token, '/zones?per_page=1');
+  if (z.ok) return { ok: true, status: 200, result: { status: 'active' }, data: null };
+  return r;
+}
+
+async function cfAccountId(db, token) {
+  const cached = await getSetting(db, 'cf_account_id', '');
+  if (cached) return cached;
+  const r = await cfFetch(token, '/accounts');
+  if (!r.ok || !Array.isArray(r.result) || !r.result.length) return '';
+  const id = r.result[0].id || '';
+  if (id) await setSetting(db, 'cf_account_id', id);
+  return id;
+}
+
+async function cfFindZone(token, domain) {
+  const r = await cfFetch(token, '/zones?name=' + encodeURIComponent(domain));
+  if (!r.ok || !Array.isArray(r.result) || !r.result.length) return null;
+  return r.result[0];
+}
+
+async function cfCreateZone(db, token, domain) {
+  const accountId = await cfAccountId(db, token);
+  const base = { name: domain, type: 'full' };
+  if (accountId) base.account = { id: accountId };
+  // 自动选择免费计划；接口不接受 plan 字段时自动降级（默认即免费计划）
+  let r = await cfFetch(token, '/zones', {
+    method: 'POST',
+    body: Object.assign({ plan: { id: CF_FREE_PLAN_ID } }, base),
+  });
+  if (!r.ok) r = await cfFetch(token, '/zones', { method: 'POST', body: base });
+  if (!r.ok) {
+    const exist = await cfFindZone(token, domain);
+    if (exist) return { ok: true, zone: exist, linked: true };
+    return { ok: false, error: r.error };
+  }
+  return { ok: true, zone: r.result };
+}
+
+async function cfZoneStatus(token, zoneId, domain) {
+  if (zoneId) {
+    const r = await cfFetch(token, '/zones/' + zoneId);
+    if (r.ok && r.result) return r.result;
+  }
+  return cfFindZone(token, domain);
+}
+
+async function cfGetEmailRouting(token, zoneId) {
+  return cfFetch(token, '/zones/' + zoneId + '/email/routing');
+}
+
+async function cfSetEmailRouting(token, zoneId, enable) {
+  const action = enable ? 'enable' : 'disable';
+  let r = await cfFetch(token, '/zones/' + zoneId + '/email/routing/' + action, { method: 'POST' });
+  if (!r.ok && (r.status === 404 || r.status === 405)) {
+    // 旧端点不可用时退回 PATCH 设置
+    r = await cfFetch(token, '/zones/' + zoneId + '/email/routing', {
+      method: 'PATCH',
+      body: { enabled: !!enable },
+    });
+  }
+  return r;
+}
+
+// 开启「始终使用 HTTPS」（Always Use HTTPS）：http 请求全部 301 到 https
+async function cfSetAlwaysHttps(token, zoneId) {
+  return cfFetch(token, '/zones/' + zoneId + '/settings/always_use_https', {
+    method: 'PATCH',
+    body: { value: 'on' },
+  });
+}
+
+// 域名活动成功后调用；成功打标 https_on=1，之后不再重复处理（用户在 CF 后台手动关闭不会被反复强制）
+async function ensureAlwaysHttps(db, token, zoneId, rowId) {
+  const r = await cfSetAlwaysHttps(token, zoneId);
+  if (!r.ok) return false;
+  await db.prepare('UPDATE domains SET https_on = 1 WHERE id = ?').bind(rowId).run();
+  return true;
+}
+
+// 把 catch-all 规则改为「发送到 Worker」并启用（幂等，可重复执行修复）
+async function cfUpdateCatchAllRule(token, zoneId, workerName) {
+  const base = '/zones/' + zoneId + '/email/routing/rules';
+  const list = await cfFetch(token, base);
+  let ruleId = '';
+  let priority = 0;
+  let name = 'Catch-all';
+  if (list.ok && Array.isArray(list.result)) {
+    const hit =
+      list.result.find((r) => (r.matchers || []).some((m) => m && m.type === 'all')) ||
+      list.result.find((r) => /catch/i.test(String(r.id || '') + String(r.name || '')));
+    if (hit) {
+      ruleId = hit.id || '';
+      if (typeof hit.priority === 'number') priority = hit.priority;
+      if (hit.name) name = hit.name;
+    }
+  }
+  const build = (value) => ({
+    actions: [{ type: 'worker', value }],
+    matchers: [{ type: 'all' }],
+    enabled: true,
+    priority,
+    name,
+  });
+  let lastErr = '规则配置失败';
+  // 先按查到的规则 ID 更新；查不到则用 catch_all 标识符；都不行再尝试新建
+  const attempts = [];
+  if (ruleId) attempts.push({ method: 'PUT', path: base + '/' + ruleId });
+  attempts.push({ method: 'PUT', path: base + '/catch_all' });
+  attempts.push({ method: 'POST', path: base });
+  for (const at of attempts) {
+    for (const value of [[workerName], workerName]) {
+      const r = await cfFetch(token, at.path, { method: at.method, body: build(value) });
+      if (r.ok) return r;
+      lastErr = r.error;
+    }
+  }
+  return { ok: false, error: lastErr };
+}
+
+/* ---------------- API 路由 ---------------- */
+
+/* 批量添加邮箱：items = [{address, query_code?, line?}]，逐条校验域名/重复/查询码 */
+async function addMailboxesBatch(db, body) {
+  const items = Array.isArray(body.items) ? body.items.slice(0, 500) : [];
+  if (!items.length) return json({ error: '没有可添加的邮箱' }, 400);
+  const results = [];
+  const seenAddr = new Set();
+  const seenCode = new Set();
+  let added = 0;
+  let skipped = 0;
+  for (const it of items) {
+    const line = String(it.line || it.address || '');
+    const address = String(it.address || '').toLowerCase().trim();
+    const wantCode = String(it.query_code || '').trim();
+    const fail = (error) => results.push({ line, address, ok: false, error });
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(address)) { fail('邮箱地址格式不正确'); continue; }
+    const domain = address.split('@')[1];
+    const dom = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(domain).first();
+    if (!dom) { fail('域名 ' + domain + ' 尚未添加，请先在「域名管理」中添加'); continue; }
+    if (seenAddr.has(address)) { fail('与本批次前面的行重复'); continue; }
+    seenAddr.add(address);
+    const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
+    if (exists) { skipped++; results.push({ line, address, ok: false, skipped: true, error: '邮箱已存在，跳过' }); continue; }
+    let code = '';
+    if (wantCode) {
+      if (!/^[A-Za-z0-9_-]{4,32}$/.test(wantCode)) { fail('查询码只能是字母/数字/_/-，4-32 位'); continue; }
+      if (RESERVED_CODES.has(wantCode.toLowerCase())) { fail('查询码与系统保留路径冲突，请换一个'); continue; }
+      if (seenCode.has(wantCode)) { fail('查询码与本批次前面的行重复'); continue; }
+      const dup = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ?').bind(wantCode).first();
+      if (dup) { fail('查询码已被占用'); continue; }
+      code = wantCode;
+    } else {
+      code = await genQueryCode(db, '', seenCode);
+      if (!code) { fail('查询码生成失败，请重试'); continue; }
+    }
+    seenCode.add(code);
+    await db
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
+      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code)
+      .run();
+    added++;
+    results.push({ line, address, ok: true, code });
+  }
+  await logActivity(db, 'mailbox', '批量添加邮箱 ' + added + ' 个');
+  return json({ ok: true, added, skipped, total: items.length, results });
+}
+
+/* 随机批量生成邮箱：
+   body = { domains: ['a.com', ...], prefixLenMin: 8, prefixLenMax: 10,
+            prefixType: 'mixed', domainMode: 'round', count: 10, codePrefix: '', status: 1 }
+   - domains  必选，多选域名（必须已在域名管理中添加）
+   - domainMode 域名分配方式：round 均匀轮流（默认）/ random 随机分配
+   - prefixLenMin/prefixLenMax 邮箱前缀位数范围（1-64，默认 10）；
+     prefixLenMax 留空或与最小相同则固定位数（兼容旧参数 prefixLen）
+   - prefixType 前缀字符类型：mixed 混合字母数字（默认）/ letters 纯字母 /
+     digits 纯数字 / letters-digits 前字母+数字 / digits-letters 前数字+字母
+   - count    生成数量（1-500）
+   - codePrefix 查询码前缀（可选，字母/数字/_/-，最长 20 位）；
+     留空生成 20 位大写字母+数字唯一码，设置后随机补齐到 20 位 */
+async function generateRandomMailboxes(db, body) {
+  const domains = Array.isArray(body.domains)
+    ? [...new Set(body.domains.map((d) => String(d || '').toLowerCase().trim()).filter(Boolean))]
+    : [];
+  if (!domains.length) return json({ error: '请至少选择一个域名' }, 400);
+  if (domains.length > 50) return json({ error: '一次最多选择 50 个域名' }, 400);
+  // 邮箱前缀位数范围：后框留空/与前框相同 = 固定位数
+  const lenMin = Math.min(64, Math.max(1, parseInt(body.prefixLenMin != null ? body.prefixLenMin : body.prefixLen, 10) || 10));
+  const rawMax = body.prefixLenMax;
+  let lenMax = rawMax == null || rawMax === '' ? NaN : parseInt(rawMax, 10);
+  lenMax = isNaN(lenMax) ? lenMin : Math.min(64, Math.max(1, lenMax));
+  if (lenMax < lenMin) return json({ error: '邮箱前缀位数范围无效：最长位数不能小于最短位数' }, 400);
+  const PREFIX_TYPES = ['mixed', 'letters', 'digits', 'letters-digits', 'digits-letters'];
+  const prefixType = PREFIX_TYPES.indexOf(String(body.prefixType || '')) >= 0 ? String(body.prefixType) : 'mixed';
+  const domainMode = String(body.domainMode || '') === 'random' ? 'random' : 'round';
+  const count = parseInt(body.count, 10);
+  if (!count || count < 1 || count > 500) return json({ error: '生成数量需在 1-500 之间' }, 400);
+  const codePrefix = String(body.codePrefix || '').trim();
+  if (codePrefix && !/^[A-Za-z0-9_-]{1,20}$/.test(codePrefix)) {
+    return json({ error: '查询码前缀只能是字母/数字/_/-，最长 20 位' }, 400);
+  }
+  const status = body.status === 0 ? 0 : 1;
+  // 域名校验：必须已在「域名管理」中添加
+  const domList = [];
+  for (const d of domains) {
+    const row = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(d).first();
+    if (row) domList.push(d);
+  }
+  if (!domList.length) return json({ error: '所选域名均未添加，请先在「域名管理」中添加' }, 400);
+
+  const results = [];
+  const seenAddr = new Set();
+  const seenCode = new Set();
+  let added = 0;
+  let skipped = 0;
+  for (let i = 0; i < count; i++) {
+    const domain = domainMode === 'random' ? domList[randInt(0, domList.length - 1)] : domList[i % domList.length]; // 均匀轮流 / 随机分配
+    // 随机邮箱前缀（位数在范围内随机、字符按类型生成），与已有地址重号则重试
+    let address = '';
+    let okAddr = false;
+    for (let a = 0; a < 30; a++) {
+      address = randLocalPart(prefixType, randInt(lenMin, lenMax)) + '@' + domain;
+      if (seenAddr.has(address)) continue;
+      const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
+      if (!exists) { okAddr = true; break; }
+    }
+    if (!okAddr) {
+      skipped++;
+      results.push({ address, ok: false, skipped: true, error: '随机地址重号，跳过（可增大邮箱前缀位数）' });
+      continue;
+    }
+    seenAddr.add(address);
+    const code = await genQueryCode(db, codePrefix, seenCode);
+    if (!code) {
+      skipped++;
+      results.push({
+        address,
+        ok: false,
+        skipped: true,
+        error: codePrefix.length >= QUERY_CODE_LEN ? '查询码 ' + codePrefix + ' 已被占用' : '查询码生成失败',
+      });
+      continue;
+    }
+    seenCode.add(code);
+    await db
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
+      .bind(address, status, nowISO(), code)
+      .run();
+    added++;
+    results.push({ address, ok: true, code });
+  }
+  await logActivity(
+    db,
+    'mailbox',
+    '随机生成邮箱 ' + added + ' 个' + (codePrefix ? '（查询码前缀 ' + codePrefix + '）' : '')
+  );
+  return json({ ok: true, added, skipped, total: count, results });
+}
+
+async function handleApi(request, env, url) {
+  const db = env.db;
+  const method = request.method;
+  const path = url.pathname;
+
+  if (path === '/api/captcha' && method === 'GET') {
+    const enabled = (await getSetting(db, 'captcha', '1')) !== '0';
+    if (!enabled) return json({ enabled: false });
+    const code = randStr(4, CAPTCHA_CHARS);
+    const secret = await getSetting(db, 'secret', '');
+    const exp = Date.now() + CAPTCHA_TTL_MS;
+    const codeHash = await sha256Hex(code.toLowerCase());
+    const token = await signCaptcha(secret, codeHash, exp);
+    return json({ enabled: true, token, image: captchaDataUrl(makeCaptchaSvg(code)) });
+  }
+
+  if (path === '/api/login' && method === 'POST') {
+    const body = await readBody(request);
+    const captchaOn = (await getSetting(db, 'captcha', '1')) !== '0';
+    if (captchaOn) {
+      const secret = await getSetting(db, 'secret', '');
+      const okCaptcha = await verifyCaptcha(secret, String(body.captchaToken || ''), String(body.captcha || ''));
+      if (!okCaptcha) {
+        await logActivity(db, 'auth', '登录失败：验证码错误');
+        return json({ error: '验证码错误或已过期，请点击图片刷新后重试' }, 400);
+      }
+    }
+    const user = await getSetting(db, 'username', 'admin');
+    const passHash = await getSetting(db, 'password', '');
+    const inputHash = await sha256Hex(String(body.password || ''));
+    if (String(body.username || '') !== user || inputHash !== passHash) {
+      await logActivity(db, 'auth', '登录失败：账号 ' + String(body.username || '').slice(0, 32));
+      return json({ error: '用户名或密码错误' }, 401);
+    }
+    const token = await createSession(db, user);
+    await logActivity(db, 'auth', '管理员登录成功');
+    return json({ ok: true, token, cookie: sessionCookie(token) }, 200, { 'set-cookie': sessionCookie(token) });
+  }
+
+  const sessionUser = await verifySession(db, request.headers.get('cookie') || '');
+
+  if (path === '/api/me') {
+    if (!sessionUser) return json({ error: '未登录' }, 401);
+    return json({
+      ok: true,
+      user: sessionUser,
+      cfg: {
+        mailTime: await getSetting(db, 'mailTime', 'original'),
+      },
+    });
+  }
+
+  if (!sessionUser) return json({ error: '未登录' }, 401);
+
+  if (path === '/api/logout' && method === 'POST') {
+    await logActivity(db, 'auth', '管理员退出登录');
+    return json({ ok: true }, 200, { 'set-cookie': 'meamil_session=; Path=/; Max-Age=0' });
+  }
+
+  /* 仪表盘 */
+  if (path === '/api/dashboard' && method === 'GET') {
+    const total = (await db.prepare('SELECT COUNT(*) AS c FROM emails').first()).c;
+    const mbCount = (await db.prepare('SELECT COUNT(*) AS c FROM mailboxes').first()).c;
+    const domCount = (await db.prepare('SELECT COUNT(*) AS c FROM domains').first()).c;
+    const tz = await getSetting(db, 'mailTime', 'original');
+    const todayStart = dayStartISO(0, tz);
+    const yesterdayStart = dayStartISO(1, tz);
+    const today = (await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE received_at >= ?').bind(todayStart).first()).c;
+    const yesterday = (
+      await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE received_at >= ? AND received_at < ?').bind(yesterdayStart, todayStart).first()
+    ).c;
+    const daily = [];
+    for (let i = 6; i >= 0; i--) {
+      const s = dayStartISO(i, tz);
+      const e = dayStartISO(i - 1, tz);
+      const c = (await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE received_at >= ? AND received_at < ?').bind(s, e).first()).c;
+      daily.push({ label: s.slice(5, 10), count: c });
+    }
+    const week = daily.reduce((a, b) => a + b.count, 0);
+    const recent = (await db.prepare('SELECT type, detail, created_at FROM activity ORDER BY id DESC LIMIT 8').all()).results || [];
+    return json({ total, mailboxes: mbCount, domains: domCount, today, yesterday, week, daily, recent });
+  }
+
+  /* 全部邮箱 */
+  if (path === '/api/mailboxes' && method === 'GET') {
+    const q = (url.searchParams.get('q') || '').toLowerCase().trim();
+    const status = url.searchParams.get('status');
+    let sql =
+      'SELECT m.id, m.address, m.query_code, m.status, m.created_at, (SELECT COUNT(*) FROM emails e WHERE e.to_addr = m.address) AS cnt FROM mailboxes m WHERE 1=1';
+    const binds = [];
+    if (q) {
+      sql += ' AND m.address LIKE ?';
+      binds.push('%' + q + '%');
+    }
+    if (status === '1' || status === '0') {
+      sql += ' AND m.status = ?';
+      binds.push(parseInt(status, 10));
+    }
+    sql += ' ORDER BY m.id DESC';
+    let stmt = db.prepare(sql);
+    for (const b of binds) stmt = stmt.bind(b);
+    const items = (await stmt.all()).results || [];
+    return json({ items });
+  }
+
+  if (path === '/api/mailboxes' && method === 'POST') {
+    const body = await readBody(request);
+    if (Array.isArray(body.items)) return addMailboxesBatch(db, body);
+    const address = String(body.address || '').toLowerCase().trim();
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(address)) return json({ error: '邮箱地址格式不正确' }, 400);
+    const domain = address.split('@')[1];
+    const dom = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(domain).first();
+    if (!dom) return json({ error: '域名 ' + domain + ' 尚未添加，请先在「域名管理」中添加域名' }, 400);
+    const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
+    if (exists) return json({ error: '该邮箱已存在' }, 400);
+    let code = String(body.query_code || '').trim();
+    if (code && !/^[A-Za-z0-9_-]{4,32}$/.test(code)) return json({ error: '查询码只能是字母/数字/_/-，4-32 位' }, 400);
+    if (code && RESERVED_CODES.has(code.toLowerCase())) return json({ error: '查询码与系统保留路径冲突，请换一个' }, 400);
+    if (code) {
+      const dup = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ?').bind(code).first();
+      if (dup) return json({ error: '查询码已被占用' }, 400);
+    } else {
+      code = await genQueryCode(db);
+      if (!code) return json({ error: '查询码生成失败，请重试' }, 500);
+    }
+    await db
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
+      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code)
+      .run();
+    await logActivity(db, 'mailbox', '新增邮箱 ' + address + '（查询码 ' + code + '）');
+    return json({ ok: true, code });
+  }
+
+  /* 随机生成邮箱（批量）：域名多选 + 随机数字前缀 + 自动生成 20 位查询码 */
+  if (path === '/api/mailboxes/random-generate' && method === 'POST') {
+    const body = await readBody(request);
+    return generateRandomMailboxes(db, body);
+  }
+
+  if (path.startsWith('/api/mailboxes/') && method === 'PUT') {
+    const id = parseInt(path.split('/')[3], 10);
+    const body = await readBody(request);
+    const mb = await db.prepare('SELECT * FROM mailboxes WHERE id = ?').bind(id).first();
+    if (!mb) return json({ error: '邮箱不存在' }, 404);
+    if (body.address !== undefined) {
+      const address = String(body.address).toLowerCase().trim();
+      if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(address)) return json({ error: '邮箱地址格式不正确' }, 400);
+      const dup = await db.prepare('SELECT id FROM mailboxes WHERE address = ? AND id != ?').bind(address, id).first();
+      if (dup) return json({ error: '该邮箱已存在' }, 400);
+      await db.prepare('UPDATE mailboxes SET address = ? WHERE id = ?').bind(address, id).run();
+      await logActivity(db, 'mailbox', '修改邮箱 ' + mb.address + ' → ' + address);
+    }
+    if (body.status !== undefined) {
+      const st = body.status ? 1 : 0;
+      await db.prepare('UPDATE mailboxes SET status = ? WHERE id = ?').bind(st, id).run();
+      await logActivity(db, 'mailbox', (st ? '启用' : '停用') + '邮箱 ' + mb.address);
+    }
+    if (body.query_code !== undefined) {
+      const code = String(body.query_code || '').trim();
+      if (code && !/^[A-Za-z0-9_-]{4,32}$/.test(code)) return json({ error: '查询码只能是字母/数字/_/-，4-32 位' }, 400);
+      if (code && RESERVED_CODES.has(code.toLowerCase())) return json({ error: '查询码与系统保留路径冲突，请换一个' }, 400);
+      if (code) {
+        const dupCode = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ? AND id != ?').bind(code, id).first();
+        if (dupCode) return json({ error: '查询码已被占用' }, 400);
+      }
+      await db.prepare('UPDATE mailboxes SET query_code = ? WHERE id = ?').bind(code || null, id).run();
+      await logActivity(db, 'mailbox', '修改邮箱 ' + mb.address + ' 查询码 → ' + (code || '无'));
+    }
+    return json({ ok: true });
+  }
+
+  if (path === '/api/mailboxes' && method === 'DELETE') {
+    const body = await readBody(request);
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
+    if (!ids.length) return json({ error: '请选择要删除的邮箱' }, 400);
+    for (const id of ids) {
+      const mb = await db.prepare('SELECT address FROM mailboxes WHERE id = ?').bind(id).first();
+      if (mb) await logActivity(db, 'mailbox', '删除邮箱 ' + mb.address);
+    }
+    await db
+      .prepare('DELETE FROM mailboxes WHERE id IN (' + ids.map(() => '?').join(',') + ')')
+      .bind(...ids)
+      .run();
+    return json({ ok: true });
+  }
+
+  /* 全部邮件 */
+  if (path === '/api/emails' && method === 'GET') {
+    const q = (url.searchParams.get('q') || '').toLowerCase().trim();
+    const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
+    // 收件时间排序（白名单列名，避免拼接注入）；默认按时间倒序
+    const sortCols = ['received_at', 'id', 'from_addr', 'from_name', 'subject'];
+    const sortCol = sortCols.indexOf((url.searchParams.get('sort') || '').trim()) >= 0 ? url.searchParams.get('sort').trim() : 'received_at';
+    const sortDir = (url.searchParams.get('order') || '').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+    const pageSizeRaw = parseInt(url.searchParams.get('pageSize') || '20', 10);
+    const pageSize = Math.min(100, Math.max(1, isNaN(pageSizeRaw) ? 20 : pageSizeRaw));
+    let where = ' 1=1';
+    const binds = [];
+    if (q) {
+      where += ' AND (LOWER(from_name) LIKE ? OR LOWER(from_addr) LIKE ? OR LOWER(subject) LIKE ? OR LOWER(to_addr) LIKE ?)';
+      const like = '%' + q + '%';
+      binds.push(like, like, like, like);
+    }
+    const total = (await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE' + where).bind(...binds).first()).c;
+    const items = (
+      await db
+        .prepare(
+          'SELECT id, from_name, from_addr, to_addr, subject, preview, received_at, ' +
+            '(SELECT query_code FROM mailboxes WHERE address = to_addr LIMIT 1) AS query_code FROM emails WHERE' +
+            where +
+            ' ORDER BY ' + sortCol + ' ' + sortDir + ', id ' + sortDir + ' LIMIT ? OFFSET ?'
+        )
+        .bind(...binds, pageSize, (page - 1) * pageSize)
+        .all()
+    ).results || [];
+    return json({ items, total, page, pageSize });
+  }
+
+  if (path.startsWith('/api/emails/') && method === 'GET') {
+    const id = parseInt(path.split('/')[3], 10);
+    const mail = await db.prepare('SELECT * FROM emails WHERE id = ?').bind(id).first();
+    if (!mail) return json({ error: '邮件不存在' }, 404);
+    return json(mail);
+  }
+
+  if (path === '/api/emails' && method === 'DELETE') {
+    const body = await readBody(request);
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
+    if (!ids.length) return json({ error: '请选择要删除的邮件' }, 400);
+    await db
+      .prepare('DELETE FROM emails WHERE id IN (' + ids.map(() => '?').join(',') + ')')
+      .bind(...ids)
+      .run();
+    await logActivity(db, 'mail', '批量删除邮件 ' + ids.length + ' 封');
+    return json({ ok: true });
+  }
+
+  /* 邮件清除（批量条件清除） */
+  if (path === '/api/emails/purge' && method === 'POST') {
+    const body = await readBody(request);
+    const contain = body.match === 'contain';
+    const conds = [];
+    const binds = [];
+    const fields = [
+      ['from_name', body.fromName],
+      ['subject', body.subject],
+      ['from_addr', body.fromEmail],
+      ['to_addr', body.toEmail],
+    ];
+    for (const [col, val] of fields) {
+      const v = String(val || '').trim();
+      if (!v) continue;
+      if (contain) {
+        conds.push('LOWER(' + col + ') LIKE ?');
+        binds.push('%' + v.toLowerCase() + '%');
+      } else {
+        conds.push('LOWER(' + col + ') = ?');
+        binds.push(v.toLowerCase());
+      }
+    }
+    if (body.dateFrom) {
+      conds.push('received_at >= ?');
+      binds.push(String(body.dateFrom) + 'T00:00:00.000Z');
+    }
+    if (body.dateTo) {
+      conds.push('received_at < ?');
+      binds.push(String(body.dateTo) + 'T23:59:59.999Z');
+    }
+    if (!conds.length) return json({ error: '请至少填写一个清除条件' }, 400);
+    const where = conds.join(' AND ');
+    const count = (await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE ' + where).bind(...binds).first()).c;
+    if (!count) return json({ ok: true, count: 0, message: '没有匹配的邮件' });
+    await db.prepare('DELETE FROM emails WHERE ' + where).bind(...binds).run();
+    await logActivity(db, 'mail', '邮件清除：删除 ' + count + ' 封匹配邮件');
+    return json({ ok: true, count });
+  }
+
+  /* 系统设置 */
+  if (path === '/api/settings' && method === 'GET') {
+    const token = await getSetting(db, 'cf_api_token', '');
+    return json({
+      username: await getSetting(db, 'username', 'admin'),
+      mailTime: await getSetting(db, 'mailTime', 'original'),
+      retentionDays: await getSetting(db, 'retentionDays', '30'),
+      wildcard: await getSetting(db, 'wildcard', '1'),
+      captcha: await getSetting(db, 'captcha', '1'),
+      pubPlain: await getSetting(db, 'pubPlain', '0'),
+      pubListCount: await getSetting(db, 'pubListCount', '200'),
+      cf: {
+        configured: !!token,
+        token, // 回显用：仅返回给已登录的管理员会话
+        masked: maskToken(token),
+        account_id: await getSetting(db, 'cf_account_id', ''),
+        worker_name: await getSetting(db, 'cf_worker_name', 'meamil'),
+      },
+      recvApi: {
+        enabled: (await getSetting(db, RECV_SWITCH_SETTING, '0')) === '1',
+        key: await getSetting(db, RECV_KEY_SETTING, ''), // 回显用：仅返回给已登录的管理员会话
+        masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
+      },
+    });
+  }
+
+  if (path === '/api/cf/test' && method === 'POST') {
+    const body = await readBody(request);
+    let token = String(body.token || '').trim();
+    if (!token) token = await getSetting(db, 'cf_api_token', '');
+    if (!token) return json({ error: '未配置 Cloudflare API Token' }, 400);
+    const v = await cfVerifyToken(token);
+    if (!v.ok) return json({ error: 'Token 校验失败：' + v.error }, 400);
+    const r = await cfFetch(token, '/accounts');
+    const names = (r.ok && Array.isArray(r.result) ? r.result.map((x) => x.name).filter(Boolean) : []) || [];
+    return json({ ok: true, accounts: names });
+  }
+
+  if (path === '/api/settings' && method === 'POST') {
+    const body = await readBody(request);
+    if (body.cfApiToken !== undefined || body.cfAccountId !== undefined || body.cfWorkerName !== undefined) {
+      if (body.cfWorkerName !== undefined) {
+        const w = String(body.cfWorkerName || '').trim() || 'meamil';
+        if (!/^[a-z0-9_-]{1,64}$/i.test(w)) return json({ error: 'Worker 名称格式不正确' }, 400);
+        await setSetting(db, 'cf_worker_name', w);
+      }
+      if (body.cfAccountId !== undefined) {
+        const aid = String(body.cfAccountId || '').trim();
+        if (aid && !/^[a-f0-9]{8,64}$/i.test(aid)) return json({ error: '账户 ID 格式不正确' }, 400);
+        await setSetting(db, 'cf_account_id', aid);
+      }
+      if (body.cfApiToken !== undefined) {
+        const t = String(body.cfApiToken || '').trim();
+        if (t === '') {
+          await setSetting(db, 'cf_api_token', '');
+          await setSetting(db, 'cf_account_id', '');
+          await logActivity(db, 'system', '已清除 Cloudflare API Token');
+          return json({ ok: true, masked: '', account_id: '', worker_name: await getSetting(db, 'cf_worker_name', 'meamil') });
+        }
+        const v = await cfVerifyToken(t);
+        if (!v.ok) return json({ error: 'API Token 无效：' + v.error }, 400);
+        await setSetting(db, 'cf_api_token', t);
+        if (body.cfAccountId === undefined) {
+          await setSetting(db, 'cf_account_id', '');
+          await cfAccountId(db, t);
+        }
+        await logActivity(db, 'system', '已保存 Cloudflare API Token（' + maskToken(t) + '）');
+      }
+      return json({
+        ok: true,
+        masked: maskToken(await getSetting(db, 'cf_api_token', '')),
+        account_id: await getSetting(db, 'cf_account_id', ''),
+        worker_name: await getSetting(db, 'cf_worker_name', 'meamil'),
+      });
+    }
+    if (body.recvApiEnabled !== undefined || body.apiKey !== undefined) {
+      // 收码 API 设置模块：共用 key + 功能开关
+      if (body.apiKey !== undefined) {
+        const k = String(body.apiKey || '').trim();
+        if (k && !/^[A-Za-z0-9]{1,128}$/.test(k)) return json({ error: 'api_key 只能是字母/数字（可混排），1-128 位，长度完全自定义（如 888）' }, 400);
+        await setSetting(db, RECV_KEY_SETTING, k);
+        await logActivity(db, 'system', k ? '收码 API key 已更新' : '收码 API key 已清除');
+      }
+      if (body.recvApiEnabled !== undefined) {
+        const on = body.recvApiEnabled === '1' || body.recvApiEnabled === 1 || body.recvApiEnabled === true;
+        if (on && !(await getSetting(db, RECV_KEY_SETTING, ''))) {
+          await setSetting(db, RECV_KEY_SETTING, randStr(48, ALNUM_CHARS)); // 首次开启自动生成，避免空 key 全部 401
+        }
+        await setSetting(db, RECV_SWITCH_SETTING, on ? '1' : '0');
+        await logActivity(db, 'system', on ? '收码 API 已开启' : '收码 API 已关闭');
+      }
+      return json({
+        ok: true,
+        recvApi: {
+          enabled: (await getSetting(db, RECV_SWITCH_SETTING, '0')) === '1',
+          key: await getSetting(db, RECV_KEY_SETTING, ''),
+          masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
+        },
+      });
+    }
+    if (body.username !== undefined) {
+      const u = String(body.username).trim();
+      if (u.length < 2) return json({ error: '用户名至少 2 个字符' }, 400);
+      await setSetting(db, 'username', u);
+    }
+    if (body.password !== undefined && String(body.password) !== '') {
+      const p = String(body.password);
+      if (p.length < 5) return json({ error: '密码至少 5 个字符' }, 400);
+      await setSetting(db, 'password', await sha256Hex(p));
+    }
+    if (body.mailTime !== undefined) {
+      await setSetting(db, 'mailTime', body.mailTime === 'china' ? 'china' : 'original');
+    }
+    if (body.retentionDays !== undefined) {
+      const d = Math.max(0, Math.min(3650, parseInt(body.retentionDays, 10) || 0));
+      await setSetting(db, 'retentionDays', String(d));
+    }
+    if (body.wildcard !== undefined) {
+      await setSetting(db, 'wildcard', body.wildcard === '0' || body.wildcard === 0 ? '0' : '1');
+    }
+    if (body.captcha !== undefined) {
+      await setSetting(db, 'captcha', body.captcha === '0' || body.captcha === 0 ? '0' : '1');
+    }
+    if (body.pubPlain !== undefined) {
+      await setSetting(db, 'pubPlain', body.pubPlain === '0' || body.pubPlain === 0 ? '0' : '1');
+    }
+    if (body.pubListCount !== undefined) {
+      // 公开查信页显示封数：1-1000，非数字回落默认 200，越界钳到边界
+      const p = parseInt(body.pubListCount, 10);
+      const n = Math.max(1, Math.min(1000, isNaN(p) ? 200 : p));
+      await setSetting(db, 'pubListCount', String(n));
+    }
+    await logActivity(db, 'system', '系统设置已更新');
+    return json({ ok: true });
+  }
+
+  /* 域名管理 */
+  if (path === '/api/domains' && method === 'GET') {
+    const items = (await db.prepare('SELECT * FROM domains ORDER BY id DESC').all()).results || [];
+    return json({
+      items: items.map((it) => ({
+        id: it.id,
+        domain: it.domain,
+        status: it.status ? 1 : 0,
+        active: it.active ? 1 : 0,
+        route_status: it.route_status ? 1 : 0,
+        nameservers: String(it.nameservers || '').split('\n').filter(Boolean),
+        cf_zone_id: it.cf_zone_id || '',
+        created_at: it.created_at,
+      })),
+      cf: {
+        configured: !!(await getSetting(db, 'cf_api_token', '')),
+        token: await getSetting(db, 'cf_api_token', ''), // 回显用：仅返回给已登录的管理员会话
+        masked: maskToken(await getSetting(db, 'cf_api_token', '')),
+        account_id: await getSetting(db, 'cf_account_id', ''),
+        worker_name: await getSetting(db, 'cf_worker_name', 'meamil'),
+      },
+    });
+  }
+
+  if (path === '/api/domains' && method === 'POST') {
+    const body = await readBody(request);
+    let list = [];
+    if (Array.isArray(body.domains)) list = body.domains.map((x) => String(x || ''));
+    else if (body.domain !== undefined) list = [String(body.domain || '')];
+    list = list.map((x) => x.toLowerCase().trim()).filter(Boolean);
+    if (!list.length) return json({ error: '请输入要添加的域名' }, 400);
+    if (list.length > 50) return json({ error: '单次最多添加 50 个域名' }, 400);
+    const token = await getSetting(db, 'cf_api_token', '');
+    const results = [];
+    for (const domain of list) {
+      if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain)) {
+        results.push({ domain, ok: false, error: '域名格式不正确' });
+        continue;
+      }
+      const exists = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(domain).first();
+      if (exists) {
+        results.push({ domain, ok: false, error: '该域名已存在' });
+        continue;
+      }
+      if (!token) {
+        await db
+          .prepare('INSERT INTO domains (domain, status, created_at, active, route_status) VALUES (?,?,?,0,0)')
+          .bind(domain, 1, nowISO())
+          .run();
+        await logActivity(db, 'domain', '添加域名 ' + domain + '（本地记录，未配置 CF Token）');
+        results.push({ domain, ok: true, nameservers: [], note: '未配置 CF Token，仅本地记录' });
+        continue;
+      }
+      const z = await cfCreateZone(db, token, domain);
+      if (!z.ok) {
+        results.push({ domain, ok: false, error: cfErrorHint(z.error) });
+        continue;
+      }
+      const zone = z.zone || {};
+      const ns = nsText(zone.name_servers);
+      const active = zone.status === 'active' ? 1 : 0;
+      await db
+        .prepare('INSERT INTO domains (domain, status, created_at, nameservers, cf_zone_id, active, route_status) VALUES (?,?,?,?,?,?,0)')
+        .bind(domain, 1, nowISO(), ns, zone.id || '', active)
+        .run();
+      // 关联/重加的 Zone 若已活动，顺手开启「始终使用 HTTPS」
+      if (active && zone.id) {
+        const nrow = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(domain).first();
+        if (nrow) await ensureAlwaysHttps(db, token, zone.id, nrow.id);
+      }
+      await logActivity(
+        db,
+        'domain',
+        '添加托管域名 ' +
+          domain +
+          (z.linked ? '（关联已有 Cloudflare Zone）' : '（已自动加入 Cloudflare 免费计划）') +
+          (ns ? '，名称服务器 ' + ns.replace('\n', ' / ') : '')
+      );
+      results.push({
+        domain,
+        ok: true,
+        nameservers: ns.split('\n').filter(Boolean),
+        active: active ? 1 : 0,
+        note: z.linked ? '已关联已有 Zone' : '已自动加入免费计划',
+      });
+    }
+    return json({ ok: true, results });
+  }
+
+  if (path === '/api/domains/sync' && method === 'POST') {
+    const token = await getSetting(db, 'cf_api_token', '');
+    if (!token) return json({ error: '请先在 CF 设置中添加 API Token' }, 400);
+    const rows = (await db.prepare('SELECT * FROM domains ORDER BY id DESC').all()).results || [];
+    let updated = 0;
+    let repaired = 0;
+    let httpsOn = 0;
+    for (const row of rows) {
+      const zone = await cfZoneStatus(token, row.cf_zone_id || '', row.domain);
+      if (!zone) continue;
+      const ns = nsText(zone.name_servers);
+      const active = zone.status === 'active' ? 1 : 0;
+      await db
+        .prepare('UPDATE domains SET cf_zone_id = ?, nameservers = ?, active = ? WHERE id = ?')
+        .bind(zone.id || row.cf_zone_id || '', ns || row.nameservers || '', active, row.id)
+        .run();
+      updated++;
+      if (zone.id) {
+        const er = await cfGetEmailRouting(token, zone.id);
+        if (er.ok && er.result && er.result.enabled !== undefined) {
+          await db.prepare('UPDATE domains SET route_status = ? WHERE id = ?').bind(er.result.enabled ? 1 : 0, row.id).run();
+          if (er.result.enabled) {
+            // 顺手修复规则：catch-all → 发送到 Worker 并启用
+            const workerName = await getSetting(db, 'cf_worker_name', 'meamil');
+            const cu = await cfUpdateCatchAllRule(token, zone.id, workerName);
+            if (cu.ok) repaired++;
+          }
+        }
+      }
+      // 域名活动成功后自动开启「始终使用 HTTPS」（仅首次处理，失败留待下次同步重试）
+      if (active && zone.id && !row.https_on) {
+        if (await ensureAlwaysHttps(db, token, zone.id, row.id)) httpsOn++;
+      }
+    }
+    await logActivity(
+      db,
+      'domain',
+      '域名状态已从 Cloudflare 同步（' +
+        updated +
+        ' 个' +
+        (repaired ? '，修复路由规则 ' + repaired + ' 个' : '') +
+        (httpsOn ? '，自动开启始终使用 HTTPS ' + httpsOn + ' 个' : '') +
+        '）'
+    );
+    return json({ ok: true, updated, repaired, httpsOn });
+  }
+
+  if (path.startsWith('/api/domains/') && method === 'PUT') {
+    const id = parseInt(path.split('/')[3], 10);
+    const body = await readBody(request);
+    const dom = await db.prepare('SELECT * FROM domains WHERE id = ?').bind(id).first();
+    if (!dom) return json({ error: '域名不存在' }, 404);
+    if (body.domain !== undefined) {
+      const domain = String(body.domain || '').toLowerCase().trim();
+      if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain)) {
+        return json({ error: '域名格式不正确' }, 400);
+      }
+      const dup = await db.prepare('SELECT id FROM domains WHERE domain = ? AND id != ?').bind(domain, id).first();
+      if (dup) return json({ error: '该域名已存在' }, 400);
+      await db.prepare('UPDATE domains SET domain = ? WHERE id = ?').bind(domain, id).run();
+      await logActivity(db, 'domain', '修改域名 ' + dom.domain + ' → ' + domain);
+    }
+    if (body.nameservers !== undefined) {
+      const list = Array.isArray(body.nameservers) ? body.nameservers : String(body.nameservers || '').split(/[\n,]/);
+      const ns = nsText(list.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 4));
+      await db.prepare('UPDATE domains SET nameservers = ? WHERE id = ?').bind(ns, id).run();
+      await logActivity(db, 'domain', '修改域名 ' + dom.domain + ' 的名称服务器');
+    }
+    if (body.status !== undefined) {
+      const st = body.status ? 1 : 0;
+      if (st && !dom.active) return json({ error: '域名尚未活动（未解析托管到 Cloudflare），暂不能启用' }, 400);
+      await db.prepare('UPDATE domains SET status = ? WHERE id = ?').bind(st, id).run();
+      await logActivity(db, 'domain', (st ? '启用' : '停用') + '域名 ' + dom.domain);
+    }
+    if (body.route_status !== undefined) {
+      const on = body.route_status ? 1 : 0;
+      const same = on === (dom.route_status ? 1 : 0);
+      // 开启时总是执行（重复开启 = 重新配置/修复规则）
+      if (!(same && !on)) {
+        if (on && !dom.active) return json({ error: '域名尚未活动，暂不能启用邮件路由' }, 400);
+        const token = await getSetting(db, 'cf_api_token', '');
+        if (!token) return json({ error: '请先在 CF 设置中添加 API Token' }, 400);
+        if (!dom.cf_zone_id) return json({ error: '该域名未托管于 Cloudflare，无法通过 API 启停邮件路由' }, 400);
+        const r = await cfSetEmailRouting(token, dom.cf_zone_id, !!on);
+        if (!r.ok) return json({ error: cfErrorHint((on ? '启用' : '停用') + '邮件路由失败：' + r.error) }, 400);
+        const workerName = await getSetting(db, 'cf_worker_name', 'meamil');
+        if (on) {
+          const cu = await cfUpdateCatchAllRule(token, dom.cf_zone_id, workerName);
+          if (!cu.ok) {
+            return json({ error: '邮件路由已启用，但把规则改为「发送到 Worker」失败：' + cfErrorHint(cu.error) }, 400);
+          }
+        }
+        await db.prepare('UPDATE domains SET route_status = ? WHERE id = ?').bind(on, id).run();
+        await logActivity(
+          db,
+          'domain',
+          (on ? '启用' : '停用') + '域名 ' + dom.domain + ' 的邮件路由' + (on ? '（规则：发送到 Worker ' + workerName + '）' : '')
+        );
+      }
+    }
+    return json({ ok: true });
+  }
+
+  if (path === '/api/domains' && method === 'DELETE') {
+    const body = await readBody(request);
+    let ids = [];
+    if (Array.isArray(body.ids)) ids = body.ids.map((x) => parseInt(x, 10)).filter(Boolean);
+    else if (body.id) ids = [parseInt(body.id, 10)].filter(Boolean);
+    if (!ids.length) return json({ error: '请选择要删除的域名' }, 400);
+    for (const id of ids) {
+      const dom = await db.prepare('SELECT domain FROM domains WHERE id = ?').bind(id).first();
+      if (dom) await logActivity(db, 'domain', '删除域名 ' + dom.domain);
+    }
+    await db
+      .prepare('DELETE FROM domains WHERE id IN (' + ids.map(() => '?').join(',') + ')')
+      .bind(...ids)
+      .run();
+    return json({ ok: true });
+  }
+
+  // 清除 CF 域名：彻底删除选中域名在 Cloudflare 上的 Zone（不可恢复），并移除本地记录
+  if (path === '/api/domains/purge' && method === 'POST') {
+    const body = await readBody(request);
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
+    if (!ids.length) return json({ error: '没有要清除的域名' }, 400);
+    const token = await getSetting(db, 'cf_api_token', '');
+    if (!token) return json({ error: '未配置 Cloudflare API Token（请先在「CF设置」中添加，且需具备 Zone:Delete 权限）' }, 400);
+    const results = [];
+    let removed = 0;
+    for (const id of ids) {
+      const dom = await db.prepare('SELECT * FROM domains WHERE id = ?').bind(id).first();
+      if (!dom) { results.push({ id, domain: '?', ok: false, error: '域名不存在' }); continue; }
+      if (!dom.cf_zone_id) { results.push({ id, domain: dom.domain, ok: false, error: '缺少 Zone ID（未托管到 Cloudflare）' }); continue; }
+      const r = await cfFetch(token, '/zones/' + dom.cf_zone_id, { method: 'DELETE' });
+      if (!r.ok && r.status !== 404) { results.push({ id, domain: dom.domain, ok: false, error: r.error }); continue; }
+      await db.prepare('DELETE FROM domains WHERE id = ?').bind(id).run();
+      removed++;
+      results.push({ id, domain: dom.domain, ok: true });
+    }
+    await logActivity(db, 'domain', '清除 CF 域名 ' + removed + ' 个');
+    return json({ ok: true, removed, total: ids.length, results });
+  }
+
+  return json({ error: '接口不存在' }, 404);
+}
+
+async function readBody(request) {
+  try {
+    return (await request.json()) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function dayStartISO(offsetDays, tz) {
+  const shift = tz === 'china' ? 8 * 3600 * 1000 : 0;
+  const d = new Date(Date.now() - offsetDays * 24 * 3600 * 1000 + shift);
+  const day = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  return new Date(day.getTime() - shift).toISOString();
+}
+
+/* ---------------- 邮件解析（轻量 MIME 解析） ---------------- */
+
+function parseEmail(raw) {
+  raw = raw.replace(/\r\n/g, '\n');
+  const hi = raw.indexOf('\n\n');
+  let headerText = hi >= 0 ? raw.slice(0, hi) : raw;
+  let body = hi >= 0 ? raw.slice(hi + 2) : '';
+  headerText = headerText.replace(/\n[ \t]+/g, ' ');
+  const headers = {};
+  for (const line of headerText.split('\n')) {
+    const i = line.indexOf(':');
+    if (i > 0) {
+      const k = line.slice(0, i).trim().toLowerCase();
+      const v = line.slice(i + 1).trim();
+      if (!headers[k]) headers[k] = v;
+    }
+  }
+  const subject = decodeWords(headers['subject'] || '(无主题)');
+  const from = parseFrom(decodeWords(headers['from'] || ''));
+  const parts = extractParts(headers['content-type'] || 'text/plain', headers['content-transfer-encoding'] || '', body, 0);
+  const text = (parts.text || '').slice(0, 20000);
+  const html = parts.html || (text ? '<pre>' + escapeHtml(text) + '</pre>' : '');
+  const preview = (text || stripTags(parts.html || '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+  return { subject, from, text, html, preview };
+}
+
+function extractParts(contentType, encoding, body, depth) {
+  if (depth > 4) return { text: '', html: '' };
+  const ct = (contentType || '').toLowerCase();
+  // 注意：boundary 大小写敏感，必须从原始 Content-Type 提取，不能先转小写
+  const bm = (contentType || '').match(/boundary\s*=\s*"?([^";]+)"?/i);
+  if (bm) {
+    const boundary = bm[1].trim();
+    let text = '';
+    let html = '';
+    for (const part of splitMime(body, boundary)) {
+      const pheaders = part.headers;
+      const pct = getHeader(pheaders, 'content-type') || 'text/plain';
+      const penc = getHeader(pheaders, 'content-transfer-encoding') || '';
+      const pcs = getCharset(pct);
+      const pctLower = pct.toLowerCase();
+      if (pctLower.startsWith('multipart/')) {
+        const sub = extractParts(pct, penc, part.body, depth + 1);
+        text = text || sub.text;
+        html = html || sub.html;
+      } else if (pctLower.startsWith('text/html')) {
+        html = html || decodeBody(part.body, penc, pcs);
+      } else if (pctLower.startsWith('text/plain')) {
+        text = text || decodeBody(part.body, penc, pcs);
+      }
+    }
+    return { text, html };
+  }
+  const decoded = decodeBody(body, encoding, getCharset(contentType));
+  if (ct.startsWith('text/html')) return { text: stripTags(decoded), html: decoded };
+  return { text: decoded, html: '' };
+}
+
+function getCharset(contentType) {
+  const m = (contentType || '').match(/charset\s*=\s*"?([^";\s]+)"?/i);
+  return m ? m[1].toLowerCase() : 'utf-8';
+}
+
+function splitMime(body, boundary) {
+  const out = [];
+  const parts = body.split('--' + boundary);
+  for (let i = 1; i < parts.length; i++) {
+    let p = parts[i];
+    if (p.startsWith('--')) break;
+    const j = p.indexOf('\n\n');
+    if (j < 0) continue;
+    out.push({ headers: p.slice(0, j).replace(/\n[ \t]+/g, ' '), body: p.slice(j + 2) });
+  }
+  return out;
+}
+
+function getHeader(headerText, name) {
+  const re = new RegExp('^' + name + '\\s*:\\s*(.*)$', 'im');
+  const m = headerText.match(re);
+  return m ? m[1].trim() : '';
+}
+
+function decodeBody(body, encoding, charset) {
+  const enc = (encoding || '').toLowerCase().trim();
+  try {
+    if (enc === 'base64') {
+      const clean = body.replace(/[^A-Za-z0-9+/=]/g, '');
+      const bin = atob(clean);
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      return decodeBytes(bytes, charset);
+    }
+    if (enc === 'quoted-printable') return decodeQP(body, charset);
+    return body;
+  } catch (e) {
+    return body;
+  }
+}
+
+function decodeBytes(bytes, charset) {
+  try {
+    return new TextDecoder(charset || 'utf-8').decode(bytes);
+  } catch (e) {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+}
+
+function decodeQP(s, charset) {
+  s = s.replace(/=\n/g, '');
+  const bytes = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '=' && i + 2 < s.length) {
+      const h = s.substr(i + 1, 2);
+      if (/^[0-9A-Fa-f]{2}$/.test(h)) {
+        bytes.push(parseInt(h, 16));
+        i += 2;
+        continue;
+      }
+    }
+    bytes.push(s.charCodeAt(i) & 0xff);
+  }
+  return decodeBytes(new Uint8Array(bytes), charset);
+}
+
+function decodeWords(s) {
+  if (!s) return '';
+  return s.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, function (_all, cs, enc, txt) {
+    try {
+      const charset = (cs || 'utf-8').toLowerCase();
+      if (enc === 'B' || enc === 'b') {
+        const bin = atob(txt.replace(/\s/g, ''));
+        const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        return new TextDecoder(charset).decode(bytes);
+      }
+      return txt
+        .replace(/_/g, ' ')
+        .replace(/=([0-9A-Fa-f]{2})/g, function (_m2, h) {
+          return String.fromCharCode(parseInt(h, 16));
+        });
+    } catch (e) {
+      return txt;
+    }
+  });
+}
+
+function parseFrom(s) {
+  const m = s.match(/^(.*?)<([^>]+)>/);
+  if (m) return { name: m[1].trim().replace(/^"|"$/g, ''), address: m[2].trim() };
+  return { name: '', address: s.trim() };
+}
+
+function stripTags(html) {
+  return String(html || '').replace(/<[^>]*>/g, ' ');
+}
+
+function escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/* ---------------- 公开查询页（/<查询码> 免登录查看邮箱） ---------------- */
+
+function fmtPubTime(iso, tz) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (tz === 'china') {
+    const c = new Date(d.getTime() + 8 * 3600 * 1000);
+    return c.toISOString().slice(0, 10) + ' ' + c.toISOString().slice(11, 16);
+  }
+  return iso.slice(0, 10) + ' ' + iso.slice(11, 16) + ' (UTC)';
+}
+
+function htmlResponse(body, status) {
+  const page =
+    '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>Meamil 邮箱查询</title><style>' +
+    '*{box-sizing:border-box;margin:0;padding:0}' +
+    'body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2329;font-size:14px}' +
+    '.wrap{max-width:960px;margin:0 auto;padding:24px 16px}' +
+    '.head{margin-bottom:16px}.head h1{font-size:18px;word-break:break-all}.sub{color:#86909c;font-size:12px;margin-top:6px}' +
+    '.empty{padding:48px;text-align:center;color:#c9cdd4}' +
+    '.frame{width:100%;height:100vh;border:1px solid #e5e6eb;border-radius:10px;background:#fff}' +
+    '.pub-list{margin-top:18px}.pub-list-head{color:#86909c;font-size:13px;margin-bottom:8px}' +
+    '.pub-mail-link{display:block;padding:9px 12px;border:1px solid #eef0f3;border-radius:8px;margin-bottom:6px;color:#1f2329;text-decoration:none;font-size:13px}' +
+    '.pub-mail-link:hover{background:#f7f8fa;border-color:#2f54eb}' +
+    '.pub-mail-link.current{background:#eef2ff;border-color:#2f54eb;font-weight:600}' +
+    '</style></head><body>' + body + '</body></html>';
+  return new Response(page, {
+    status: status || 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+const HTML_ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", euro: '\u20AC', copy: '\u00A9', reg: '\u00AE', trade: '\u2122', hellip: '\u2026', mdash: '\u2014', ndash: '\u2013', laquo: '\u00AB', raquo: '\u00BB', ldquo: '\u201C', rdquo: '\u201D', lsquo: '\u2018', rsquo: '\u2019', middot: '\u00B7', bull: '\u2022', deg: '\u00B0', plusmn: '\u00B1', times: '\u00D7', divide: '\u00F7', sup2: '\u00B2', sup3: '\u00B3', micro: '\u00B5', para: '\u00B6', sect: '\u00A7', pound: '\u00A3', yen: '\u00A5', cent: '\u00A2', curren: '\u00A4', iexcl: '\u00A1', iquest: '\u00BF' };
+
+function decodeEntities(s) {
+  return String(s || '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, function (m, g) {
+    if (g[0] === '#') {
+      return String.fromCharCode(g[1].toLowerCase() === 'x' ? parseInt(g.slice(2), 16) : parseInt(g.slice(1), 10));
+    }
+    const v = HTML_ENTITIES[g.toLowerCase()];
+    return v !== undefined ? v : m;
+  });
+}
+
+// HTML → 干净纯文本：块级标签转行、去标签、解码实体、压掉多余空行（避免乱码/标签残留）
+function htmlToText(html) {
+  let s = String(html || '');
+  // 删非正文内容：<head>（含 title/meta/style/link）、<script>、注释，避免 CSS/JS 源码当正文乱码
+  s = s.replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, '');
+  s = s.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  s = s.replace(/<!--[\s\S]*?-->/g, '');
+  // 图片 → 占位（[[IMG]] 暂存，避免被当标签删；末尾转成 <图片>）
+  s = s.replace(/<img\b[^>]*>/gi, '[[IMG]]');
+  // 超链接：把 <a href> 的网址用中文（）包在链接文字后，避免纯文本丢失链接地址
+  s = s.replace(/<a\b[^>]*?\shref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi, function (m, q, href, inner) {
+    const text = String(inner).replace(/<[^>]*>/g, '').trim();
+    const url = String(href).trim();
+    if (!url || url === '#') return text;
+    return text + '（' + url + '）';
+  });
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  s = s.replace(/<\/(p|div|tr|h[1-6]|li|table|section)>/gi, '\n');
+  s = s.replace(/<[^>]*>/g, '');
+  s = decodeEntities(s);
+  s = s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // 图片占位 → <图片>
+  s = s.replace(/\[\[IMG\]\]/g, '<图片>');
+  return s;
+}
+
+// 把正文里的裸链接（http/https/mailto）用中文（）包起来（已在（）内的不重复包）
+function wrapLinks(text) {
+  return String(text || '').replace(/(?<!（)\b((?:https?:[/][/]|mailto:)[^\s（）<>]+)(?!）)/gi, '（$1）');
+}
+
+// 取干净正文：HTML 正文优先（htmlToText 能解实体、把 <a> 保留成「文本（URL）」），否则纯文本（解实体）
+function toCleanText(mail) {
+  if (mail.body_html) return htmlToText(mail.body_html);
+  if (mail.body_text) return decodeEntities(String(mail.body_text)).replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return String(mail.raw_src || '(正文为空)').replace(/\r\n/g, '\n').trim();
+}
+
+// 纯文本页时间戳：YYYY-MM-DD HH:MM:SS（尊重 mailTime 设置）
+function fmtPubPlainTime(iso, tz) {
+  if (!iso) return '';
+  const p = function (n) { return (n < 10 ? '0' : '') + n; };
+  const d = new Date(iso);
+  if (tz === 'china') {
+    const c = new Date(d.getTime() + 8 * 3600 * 1000);
+    return c.getUTCFullYear() + '-' + p(c.getUTCMonth() + 1) + '-' + p(c.getUTCDate()) + ' ' + p(c.getUTCHours()) + ':' + p(c.getUTCMinutes()) + ':' + p(c.getUTCSeconds());
+  }
+  return iso.slice(0, 10) + ' ' + iso.slice(11, 19);
+}
+
+// 纯文本公开页（复刻 usms.eu.cc 样式：微软雅黑 15px、pre-wrap、时间戳 | 正文）
+function plainTextResponse(content, status) {
+  const page =
+    '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
+    '<title>Meamil 邮箱查询</title><style>' +
+    '.content-output{font-size:15px;font-weight:500;font-family:"Microsoft YaHei Bold","Microsoft YaHei",sans-serif;word-wrap:break-word;white-space:pre-wrap;margin:0}' +
+    '@media (max-width:670px){.content-output{font-size:17px}}' +
+    '</style></head><body><pre class="content-output">' + escapeHtml(content) + '</pre></body></html>';
+  return new Response(page, {
+    status: status || 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+async function renderPublicMailbox(db, code, mailId) {
+  const mb = await db.prepare('SELECT id, address FROM mailboxes WHERE query_code = ?').bind(code).first();
+  const plain = (await getSetting(db, 'pubPlain', '0')) === '1';
+  if (!mb) {
+    return plain ? plainTextResponse('查询码不存在或已失效', 404) : htmlResponse('<div class="wrap"><div class="empty">查询码不存在或已失效</div></div>', 404);
+  }
+  const tz = await getSetting(db, 'mailTime', 'original');
+  // 显示封数：系统设置「公开查信页」可调（1-1000，默认 200）
+  let pubList = parseInt(await getSetting(db, 'pubListCount', '200'), 10) || 200;
+  pubList = Math.max(1, Math.min(1000, pubList));
+
+  // 该邮箱全部邮件（新→旧），用于浏览历史（最多 pubList 封）
+  const all = (
+    await db
+      .prepare('SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails WHERE to_addr = ? ORDER BY received_at DESC, id DESC LIMIT ?')
+      .bind(mb.address, pubList)
+      .all()
+  ).results || [];
+  if (!all.length) {
+    return plain ? plainTextResponse('暂无邮件') : htmlResponse('<div class="wrap"><div class="empty">暂无邮件</div></div>');
+  }
+
+  // 当前要展示的一封：?m=<邮件ID> 指定，否则最新
+  let mail = all[0];
+  if (mailId) {
+    const id = parseInt(mailId, 10) || 0;
+    const found = all.find(function (x) { return x.id === id; });
+    if (!found) {
+      return plain ? plainTextResponse('邮件不存在', 404) : htmlResponse('<div class="wrap"><div class="empty">邮件不存在</div></div>', 404);
+    }
+    mail = found;
+  }
+
+  if (plain) {
+    // ?m= 指定则只看该封；否则列出全部历史（每封一行「时间戳 | 正文」）
+    const src = mailId ? [mail] : all;
+    const lines = [];
+    for (let i = 0; i < src.length; i++) {
+      lines.push(fmtPubPlainTime(src[i].received_at, tz) + ' | ' + wrapLinks(toCleanText(src[i])).replace(/\s+/g, ' ').trim());
+    }
+    return plainTextResponse(lines.join('\n\n'));
+  }
+
+  // 该邮箱邮件总数（可能多于本次取回的 pubList 封，列表标题如实标注）
+  const total = ((await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE to_addr = ?').bind(mb.address).first()) || {}).c || 0;
+
+  // 富文本：当前邮件 + 历史列表（点任意一封查看）
+  const inner =
+    mail.body_html ||
+    (mail.body_text
+      ? '<pre>' + escapeHtml(mail.body_text) + '</pre>'
+      : '<pre>' + escapeHtml(mail.raw_src || '(正文为空)') + '</pre>');
+  let listHtml = '';
+  for (let j = 0; j < all.length; j++) {
+    const it = all[j];
+    const cur = it.id === mail.id ? ' current' : '';
+    listHtml += '<a class="pub-mail-link' + cur + '" href="/' + encodeURIComponent(code) + '?m=' + it.id + '">' + fmtPubTime(it.received_at, tz) + '　' + escapeHtml(it.subject || '(无主题)') + '</a>';
+  }
+  const body =
+    '<div class="wrap"><div class="head"><h1>' + escapeHtml(mail.subject || '(无主题)') + '</h1>' +
+    '<div class="sub">发件人：' + escapeHtml(mail.from_name ? mail.from_name + ' <' + mail.from_addr + '>' : mail.from_addr) +
+    '　收件人：' + escapeHtml(mail.to_addr) + '　时间：' + fmtPubTime(mail.received_at, tz) + '</div></div>' +
+    '<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(inner) + '"></iframe>' +
+    '<div class="pub-list"><div class="pub-list-head">' +
+    (total > all.length
+      ? '全部邮件（共 ' + total + ' 封，显示最近 ' + all.length + ' 封，点击查看）'
+      : '全部邮件（' + all.length + ' 封，点击查看）') +
+    '</div>' + listHtml + '</div></div>';
+  return htmlResponse(body);
+}
+
+/* ================= 收码 API 兼容层（注册机 / 自动化对接） =================
+ *
+ * 与 mymail-api、dreamhunter2333/cloudflare_temp_email 等收码后端同构的公开 API，
+ * 让 any-auto-register、turb-gpt-free-register、Tavily 注册机等脚本可以直接把本服务
+ * 当收码后端。共 29 条路由绑定、4 种收码方言、5 种 api_key 传法，单点最深 5 重
+ * 路径别名（/mails 列表与 /mails/:id 详情）。全部路由共用一把 key（后台
+ * 「收码 API」设置模块配置）+ 功能开关，鉴权一律 fail-closed。
+ *
+ * 方言 1 · cloudflare_temp_email 兼容（15 条，无前缀 / /api / /admin 三套路径别名）：
+ *   POST /new_address             建地址 → {address, email, jwt, token, address_id}
+ *   GET  /mails?address=&limit=&offset=   → {results:[toCfMail], count}
+ *   GET  /mails/:id               单封 → toCfMail
+ *   GET  /settings                → {address, send_balance}
+ *   GET  /parsed_mails            = /mails 别名（不同注册机叫法不同，都认）
+ *   GET  /parsed_mail/:id         = /mails/:id 别名
+ * 方言 2 · messages（4 条，mail.tm / Tavily 注册机风格）：
+ *   GET|DELETE /messages?address=（+ /api 别名）；带 Authorization 头时响应包一层
+ *   {messages:[...]}，否则裸数组（内容协商）；DELETE 清空该地址全部邮件
+ * 方言 3 · public 令牌（3 条，{code,message,data} 信封）：
+ *   POST /public/genToken   管理员账号密码 → 动态令牌（存 settings，单活）
+ *   POST /public/emailList  条件明文检索（动态令牌或共用 key）
+ *   POST /public/addUser    批量建邮箱（域名须已在「域名管理」登记）
+ * 方言 4 · 直取（1 条）：
+ *   GET /telegram/getEmail/:token   邮件深链令牌（标准 HS256 JWT，claims：emailId）渲染 HTML/纯文本；
+ *                                   或邮箱查询码（20 位）→ JSON 直取最近 20 封
+ * key 全库明文检索与批量删除通道（6 条）：
+ *   GET    /search（+ /api、/admin 别名）  q 或 toEmail/sendEmail/sendName/subject/content
+ *                                          + startTime/endTime，明文模糊检索全库
+ *   DELETE /batchDelete（+ /api、/admin 别名）  ids 或同款检索条件批量删除
+ *
+ * 5 种 api_key 传法（全部路由一致）：
+ *   Authorization: Bearer <key> / x-admin-auth: <key> / x-api-key: <key>
+ *   / ?key=<key> / ?api_key=<key>
+ * 鉴权 fail-closed：开关未开 / key 未配置 / 不匹配 → 401（常数时间比较，防时序侧信道）。
+ */
+
+const RECV_SWITCH_SETTING = 'recvApi'; // 功能开关（'0' 关 / '1' 开）
+const RECV_KEY_SETTING = 'apiKey'; // 共用 key
+const RECV_PUBLIC_TOKEN_SETTING = 'publicToken'; // /public/genToken 签发的动态令牌（单活）
+// 地址令牌 / 邮件深链令牌均为标准 HS256 JWT（见 recvJwtSign / recvJwtVerify）
+
+/* 常数时间字符串比较（防时序侧信道）；长度不等先短路（长度非机密） */
+function timingSafeEqualStr(a, b) {
+  const enc = new TextEncoder();
+  const ab = enc.encode(String(a == null ? '' : a));
+  const bb = enc.encode(String(b == null ? '' : b));
+  let diff = ab.length ^ bb.length;
+  const n = Math.max(ab.length, bb.length);
+  for (let i = 0; i < n; i++) diff |= (ab[i] || 0) ^ (bb[i] || 0);
+  return diff === 0;
+}
+
+function b64urlEncode(str) {
+  const bytes = new TextEncoder().encode(String(str));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64urlDecode(s) {
+  const t = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+  return atob(t + '='.repeat((4 - (t.length % 4)) % 4));
+}
+
+function recvDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch (e) {
+    return s;
+  }
+}
+
+/* 标准 HS256 JWT（与 mymail-api jwt-utils 同构）：header {alg:'HS256',typ:'JWT'}，
+   payload 带 iat/exp（秒），签名 = base64url(HMAC-SHA256 原始字节)；
+   任何标准 JWT 库（jsrsasign、pyjwt 等）都能解码校验 */
+async function recvHmacB64url(secret, data) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const buf = await crypto.subtle.sign('HMAC', key, enc.encode(data));
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function recvJwtSign(db, payload, expiresInSeconds) {
+  const secret = await getSetting(db, 'secret', '');
+  const now = Math.floor(Date.now() / 1000);
+  const full = Object.assign({}, payload, { iat: now });
+  if (expiresInSeconds) full.exp = now + expiresInSeconds;
+  const data =
+    b64urlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })) + '.' + b64urlEncode(JSON.stringify(full));
+  return data + '.' + (await recvHmacB64url(secret, data));
+}
+
+async function recvJwtVerify(db, token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+    const secret = await getSetting(db, 'secret', '');
+    const sig = await recvHmacB64url(secret, parts[0] + '.' + parts[1]);
+    if (!timingSafeEqualStr(sig, parts[2])) return null;
+    const payload = JSON.parse(b64urlDecode(parts[1]));
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.exp && payload.exp < now) return null;
+    return payload;
+  } catch (e) {
+    return null;
+  }
+}
+
+/* 5 种 api_key 传法：Authorization: Bearer / x-admin-auth / x-api-key / ?key= / ?api_key= */
+function recvExtractKey(request, url) {
+  const auth = request.headers.get('authorization') || '';
+  if (/^bearer\s+/i.test(auth)) return auth.replace(/^bearer\s+/i, '').trim();
+  return (
+    request.headers.get('x-admin-auth') ||
+    request.headers.get('x-api-key') ||
+    url.searchParams.get('key') ||
+    url.searchParams.get('api_key') ||
+    ''
+  );
+}
+
+async function recvKeyOk(request, env, url) {
+  const configured = await getSetting(env.db, RECV_KEY_SETTING, '');
+  if (!configured) return false; // fail-closed：key 未配置一律拒绝
+  const key = recvExtractKey(request, url);
+  return !!key && timingSafeEqualStr(key, configured);
+}
+
+function recvUnauthorized(shape) {
+  if (shape === 'cf') return json({ message: 'Unauthorized' }, 401);
+  if (shape === 'envelope') return recvFail(401, 'Unauthorized');
+  return json({ error: 'Unauthorized' }, 401);
+}
+
+async function recvGuard(ctx, shape) {
+  if (!ctx.enabled) return recvUnauthorized(shape); // 功能开关未开
+  if (!(await recvKeyOk(ctx.request, ctx.env, ctx.url))) return recvUnauthorized(shape);
+  return null;
+}
+
+/* public 方言鉴权：共用 key（5 种传法）或 genToken 签发的动态令牌（Authorization / ?api_key=） */
+async function recvPublicTokenOk(ctx) {
+  if (!ctx.enabled) return false;
+  const db = ctx.env.db;
+  const auth = ctx.request.headers.get('authorization') || '';
+  const provided =
+    (auth && !/^bearer\s+/i.test(auth) ? auth.trim() : '') ||
+    ctx.url.searchParams.get('api_key') ||
+    recvExtractKey(ctx.request, ctx.url);
+  if (!provided) return false;
+  const dyn = await getSetting(db, RECV_PUBLIC_TOKEN_SETTING, '');
+  const configured = await getSetting(db, RECV_KEY_SETTING, '');
+  return (
+    (!!dyn && timingSafeEqualStr(provided, dyn)) ||
+    (!!configured && timingSafeEqualStr(provided, configured))
+  );
+}
+
+/* 地址解析：Bearer 地址令牌（必须与 ?address= 一致）或 共用 key + ?address= */
+async function recvResolveAddress(ctx) {
+  const db = ctx.env.db;
+  const auth = ctx.request.headers.get('authorization') || '';
+  const configured = await getSetting(db, RECV_KEY_SETTING, '');
+  if (/^bearer\s+/i.test(auth)) {
+    const token = auth.replace(/^bearer\s+/i, '').trim();
+    if (configured && timingSafeEqualStr(token, configured)) {
+      return ctx.url.searchParams.get('address') || null;
+    }
+    const payload = await recvJwtVerify(db, token);
+    const rawAddr = payload && (payload.address || payload.email);
+    const address = rawAddr ? String(rawAddr) : '';
+    if (!address) return null;
+    const requested = ctx.url.searchParams.get('address');
+    if (requested && requested.toLowerCase() !== address.toLowerCase()) return null;
+    return address;
+  }
+  if (await recvKeyOk(ctx.request, ctx.env, ctx.url)) {
+    return ctx.url.searchParams.get('address') || null;
+  }
+  return null;
+}
+
+function recvOk(data) {
+  return json({ code: 200, message: 'success', data: data === undefined ? null : data }, 200);
+}
+
+function recvFail(code, message) {
+  return json({ code: code, message: message }, 200);
+}
+
+function recvStripHtml(html) {
+  return String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function recvMessageId(row) {
+  const m = String(row.raw_src || '').match(/^Message-ID:\s*(.+)$/im);
+  return m ? m[1].trim() : '';
+}
+
+/* 合成 RFC822 风格 raw：注册机会剥头部后做 quoted-printable 解码，
+   因此正文里的 '=' 必须转义成 '=3D'，防止被当作 QP 转义序列破坏 */
+function recvBuildRaw(row, text) {
+  const body = String(text || '').replace(/=/g, '=3D');
+  const from = row.from_name
+    ? row.from_name + ' <' + (row.from_addr || '') + '>'
+    : '<' + (row.from_addr || '') + '>';
+  return [
+    'From: ' + from,
+    'To: <' + (row.to_addr || '') + '>',
+    'Subject: ' + (row.subject || ''),
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    body,
+  ].join('\r\n');
+}
+
+/* cloudflare_temp_email 行映射（raw/text/html[] 三件套） */
+/* 收码兼容层时间格式：'YYYY-MM-DD HH:mm:ss'（UTC，与 mymail-api formatDetailDate 输出一致） */
+function recvFmtApiTime(iso) {
+  const s = String(iso == null ? '' : iso);
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(s) ? s.slice(0, 10) + ' ' + s.slice(11, 19) : s;
+}
+
+/* 收信时的无主题占位符（入库值）；收码兼容层按 mymail-api 语义还原为空 */
+const NO_SUBJECT = '(无主题)';
+
+/* 收信时纯文本邮件会合成 <pre> 正文存进 body_html，不算真实 HTML 部分 */
+function recvRealHtml(row) {
+  const html = row.body_html || '';
+  if (!html) return '';
+  return html === '<pre>' + escapeHtml(row.body_text || '') + '</pre>' ? '' : html;
+}
+
+function recvToCfMail(row) {
+  const html = recvRealHtml(row);
+  const text = row.body_text || recvStripHtml(html);
+  return {
+    id: row.id,
+    message_id: recvMessageId(row),
+    created_at: recvFmtApiTime(row.received_at),
+    subject: row.subject === NO_SUBJECT ? '' : row.subject || '',
+    raw: recvBuildRaw(row, text),
+    text: text,
+    html: html ? [html] : [],
+    from: row.from_addr || '',
+    source: row.from_addr || '',
+    to: row.to_addr || '',
+    address: row.to_addr || '',
+  };
+}
+
+/* messages 方言行映射（与源 messageHandler 同构：text 回退原始 content，html 恒取 content） */
+function recvMapMessage(row) {
+  return {
+    id: row.id,
+    message_id: recvMessageId(row),
+    source: row.from_addr || '',
+    to: row.to_addr || '',
+    sender: row.from_name ? row.from_name + ' <' + row.from_addr + '>' : row.from_addr || '',
+    subject: row.subject === NO_SUBJECT ? null : row.subject || null,
+    text: row.body_text || recvRealHtml(row) || '',
+    html: recvRealHtml(row) || null,
+    created_at: recvFmtApiTime(row.received_at),
+    attachments: [],
+  };
+}
+
+/* public 方言行映射（与 mymail-api /public/emailList 同字段名） */
+function recvMapPublicRow(row) {
+  return {
+    emailId: row.id,
+    sendEmail: row.from_addr || '',
+    sendName: row.from_name || '',
+    subject: row.subject || '',
+    toEmail: row.to_addr || '',
+    toName: '',
+    type: 0,
+    createTime: row.received_at,
+    content: row.body_html || '',
+    text: row.body_text || '',
+    isDel: 0,
+  };
+}
+
+/* LIKE 匹配：值里带 % 按原样（调用方可自带通配符），否则自动前后模糊 */
+function recvLike(v) {
+  const s = String(v == null ? '' : v);
+  return s.indexOf('%') >= 0 ? s : '%' + s + '%';
+}
+
+/* 检索条件构造：q 全字段明文模糊，toEmail/sendEmail/sendName/subject/content 定向匹配 */
+function recvBuildConditions(params) {
+  const conds = [];
+  const binds = [];
+  const add = function (col, val) {
+    if (val !== undefined && val !== null && String(val) !== '') {
+      conds.push(col + ' LIKE ?');
+      binds.push(recvLike(val));
+    }
+  };
+  add('to_addr', params.toEmail);
+  add('from_addr', params.sendEmail);
+  add('from_name', params.sendName);
+  add('subject', params.subject);
+  if (params.content !== undefined && params.content !== null && String(params.content) !== '') {
+    conds.push('(body_text LIKE ? OR body_html LIKE ? OR preview LIKE ?)');
+    const v = recvLike(params.content);
+    binds.push(v, v, v);
+  }
+  if (params.q !== undefined && params.q !== null && String(params.q) !== '') {
+    conds.push(
+      '(to_addr LIKE ? OR from_addr LIKE ? OR from_name LIKE ? OR subject LIKE ? OR preview LIKE ? OR body_text LIKE ? OR body_html LIKE ?)'
+    );
+    const v = recvLike(params.q);
+    binds.push(v, v, v, v, v, v, v);
+  }
+  if (params.startTime) {
+    conds.push('received_at >= ?');
+    binds.push(String(params.startTime));
+  }
+  if (params.endTime) {
+    conds.push('received_at <= ?');
+    binds.push(String(params.endTime));
+  }
+  return { conds: conds, binds: binds };
+}
+
+/* ---------------- 方言 1：cloudflare_temp_email 兼容 ---------------- */
+
+async function recvDefaultDomain(db) {
+  const row = await db.prepare('SELECT domain FROM domains WHERE status = 1 ORDER BY id ASC LIMIT 1').first();
+  return row ? row.domain : '';
+}
+
+function recvSanitizeLocalPart(name) {
+  const cleaned = String(name || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '')
+    .slice(0, 64)
+    .toLowerCase();
+  return cleaned || randStr(6, LOWER_CHARS) + randDigits(4);
+}
+
+async function recvNewAddress(ctx) {
+  const deny = await recvGuard(ctx, 'cf');
+  if (deny) return deny;
+  const db = ctx.env.db;
+  const body = await readBody(ctx.request);
+  // 兼容注册机把完整邮箱当 name 传的情况（如 name: "AAA@xxx.xxx"）：
+  // 拆出 local-part 与域名，避免 @ 被清洗掉导致地址错乱。
+  // 域名优先级：显式 domain 参数 > name 里的域名 > 默认域名（首个启用域名）。
+  const rawName = String(body.name || '').trim();
+  const atIdx = rawName.lastIndexOf('@');
+  const nameLocal = atIdx > -1 ? rawName.slice(0, atIdx) : rawName;
+  const nameDomain = atIdx > -1 ? rawName.slice(atIdx + 1) : '';
+  let domain = String(body.domain || nameDomain || '')
+    .trim()
+    .replace(/^@/, '')
+    .toLowerCase();
+  if (!domain) domain = await recvDefaultDomain(db);
+  if (!domain) return json({ message: 'domain is required' }, 400);
+  const dom = await db.prepare('SELECT id, status FROM domains WHERE domain = ?').bind(domain).first();
+  if (!dom || dom.status !== 1) return json({ message: 'domain not found: ' + domain }, 400);
+  const address = (recvSanitizeLocalPart(nameLocal) + '@' + domain).toLowerCase();
+  let mb = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
+  if (!mb) {
+    const code = (await genQueryCode(db)) || randCode(QUERY_CODE_LEN);
+    await db
+      .prepare('INSERT OR IGNORE INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
+      .bind(address, 1, nowISO(), code)
+      .run();
+    mb = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
+    await logActivity(db, 'mailbox', '收码 API 建地址 ' + address);
+  }
+  // 标准 HS256 JWT（claims：address/email，30 天），与 mymail-api 签发格式一致
+  const jwt = await recvJwtSign(db, { address: address, email: address }, 30 * 24 * 3600);
+  // 字段带全别名：不同注册机读 email/address、token/jwt 的习惯不一样
+  return json({
+    address: address,
+    email: address,
+    jwt: jwt,
+    token: jwt,
+    address_id: 0,
+  });
+}
+
+async function recvMailList(ctx) {
+  // 鉴权二选一（与 mymail-api 一致）：Bearer 地址令牌 / 共用 key + ?address=
+  if (!ctx.enabled) return recvUnauthorized('cf');
+  const address = await recvResolveAddress(ctx);
+  if (!address) return recvUnauthorized('cf');
+  let limit = Number(ctx.url.searchParams.get('limit'));
+  if (!Number.isInteger(limit) || limit < 1) limit = 20;
+  if (limit > RECV_MAX_LIMIT) limit = RECV_MAX_LIMIT;
+  let offset = Number(ctx.url.searchParams.get('offset'));
+  if (!Number.isInteger(offset) || offset < 0) offset = 0;
+  const db = ctx.env.db;
+  const rows =
+    (await db
+      .prepare('SELECT * FROM emails WHERE to_addr = ? ORDER BY id DESC LIMIT ? OFFSET ?')
+      .bind(address.toLowerCase(), limit, offset)
+      .all()).results || [];
+  const total = (await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE to_addr = ?').bind(address.toLowerCase()).first()).c;
+  return json({ results: rows.map(recvToCfMail), count: total });
+}
+
+async function recvMailDetail(ctx) {
+  if (!ctx.enabled) return recvUnauthorized('cf');
+  const address = await recvResolveAddress(ctx);
+  if (!address) return recvUnauthorized('cf');
+  const id = Number(ctx.params.id);
+  if (!Number.isInteger(id) || id < 1) return json({ message: 'bad id' }, 400);
+  const row = await ctx.env.db
+    .prepare('SELECT * FROM emails WHERE id = ? AND to_addr = ?')
+    .bind(id, address.toLowerCase())
+    .first();
+  if (!row) return json({ message: 'not found' }, 404);
+  return json(recvToCfMail(row));
+}
+
+async function recvSettings(ctx) {
+  if (!ctx.enabled) return recvUnauthorized('cf');
+  const address = await recvResolveAddress(ctx);
+  if (!address) return recvUnauthorized('cf');
+  return json({ address: address, send_balance: 9999 });
+}
+
+/* ---------------- 方言 2：messages（mail.tm / Tavily 风格） ---------------- */
+
+async function recvMessagesGet(ctx) {
+  const deny = await recvGuard(ctx, 'plain');
+  if (deny) return deny;
+  const address = ctx.url.searchParams.get('address');
+  if (!address) return json({ error: 'Address is required' }, 400);
+  // 返回条数：默认最新 3 封，?limit=1~10 可调（与注册机契约一致）
+  let limit = Number(ctx.url.searchParams.get('limit'));
+  if (!Number.isInteger(limit) || limit < 1) limit = 3;
+  if (limit > 10) limit = 10;
+  const rows =
+    (await ctx.env.db
+      .prepare('SELECT * FROM emails WHERE to_addr = ? ORDER BY id DESC LIMIT ?')
+      .bind(address.toLowerCase(), limit)
+      .all()).results || [];
+  const mapped = rows.map(recvMapMessage);
+  // 返回格式兼容（带 Authorization → messages 包装）
+  if (ctx.request.headers.get('authorization')) return json({ messages: mapped });
+  return json(mapped);
+}
+
+async function recvMessagesDelete(ctx) {
+  const deny = await recvGuard(ctx, 'plain');
+  if (deny) return deny;
+  const address = ctx.url.searchParams.get('address');
+  if (address) {
+    const r = await ctx.env.db.prepare('DELETE FROM emails WHERE to_addr = ?').bind(address.toLowerCase()).run();
+    await logActivity(ctx.env.db, 'mail', '收码 API 清空 ' + address + ' 的邮件');
+  }
+  return json({ success: true });
+}
+
+/* ---------------- 方言 3：public 令牌（{code,message,data} 信封） ---------------- */
+
+async function recvGenToken(ctx) {
+  if (!ctx.enabled) return recvFail(401, 'Unauthorized');
+  const body = await readBody(ctx.request);
+  const db = ctx.env.db;
+  const user = await getSetting(db, 'username', 'admin');
+  const passHash = await getSetting(db, 'password', '');
+  const name = String(body.email || body.username || '');
+  const pass = String(body.password || '');
+  if (!name || !pass || name !== user || (await sha256Hex(pass)) !== passHash) {
+    await logActivity(db, 'auth', '收码 API 签发令牌失败：账号或密码错误');
+    return recvFail(401, 'Unauthorized');
+  }
+  const token = randomHex(32);
+  await setSetting(db, RECV_PUBLIC_TOKEN_SETTING, token); // 单活：新令牌使旧令牌失效
+  await logActivity(db, 'system', '收码 API 已签发动态令牌');
+  return recvOk({ token: token });
+}
+
+async function recvEmailList(ctx) {
+  if (!(await recvPublicTokenOk(ctx))) return recvFail(401, 'Unauthorized');
+  const params = (await readBody(ctx.request)) || {};
+  // 至少一个筛选条件，杜绝无条件全库扫描
+  const hasFilter = !!(
+    params.toEmail ||
+    params.sendEmail ||
+    params.sendName ||
+    params.subject ||
+    params.content ||
+    params.q ||
+    params.startTime ||
+    params.endTime
+  );
+  if (!hasFilter) {
+    return recvFail(400, '缺少筛选条件：toEmail/sendEmail/sendName/subject/content/q 至少填一个');
+  }
+  let size = parseInt(params.size, 10) || 20;
+  if (size > 100) size = 100;
+  if (size < 1) size = 1;
+  let num = parseInt(params.num, 10) || 1;
+  if (num < 1) num = 1;
+  const offset = (num - 1) * size;
+  const built = recvBuildConditions(params);
+  const where = built.conds.length ? ' WHERE ' + built.conds.join(' AND ') : '';
+  const order = params.timeSort === 'asc' ? 'ASC' : 'DESC';
+  const rows =
+    (await ctx.env.db
+      .prepare('SELECT * FROM emails' + where + ' ORDER BY received_at ' + order + ', id ' + order + ' LIMIT ? OFFSET ?')
+      .bind(...built.binds, size, offset)
+      .all()).results || [];
+  return recvOk(rows.map(recvMapPublicRow));
+}
+
+async function recvAddUser(ctx) {
+  if (!(await recvPublicTokenOk(ctx))) return recvFail(401, 'Unauthorized');
+  const body = await readBody(ctx.request);
+  const list = Array.isArray(body.list) ? body.list : [];
+  const db = ctx.env.db;
+  let created = 0;
+  for (const item of list) {
+    const address = String(item && item.email ? item.email : '')
+      .toLowerCase()
+      .trim();
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(address)) {
+      return recvFail(400, '邮箱地址格式不正确：' + address.slice(0, 64));
+    }
+    const domain = address.split('@')[1];
+    const dom = await db.prepare('SELECT id, status FROM domains WHERE domain = ?').bind(domain).first();
+    if (!dom || dom.status !== 1) return recvFail(400, '域名 ' + domain + ' 尚未添加或未启用');
+    const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
+    if (exists) continue;
+    const code = (await genQueryCode(db)) || randCode(QUERY_CODE_LEN);
+    await db
+      .prepare('INSERT OR IGNORE INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
+      .bind(address, 1, nowISO(), code)
+      .run();
+    created++;
+  }
+  if (created) await logActivity(db, 'mailbox', '收码 API 批量建邮箱 ' + created + ' 个');
+  return recvOk({ created: created });
+}
+
+/* ---------------- key 全库明文检索与批量删除通道 ---------------- */
+
+/* 检索核心：requireFilter=false 时允许无条件全库拉取（根路径全库接码入口用） */
+async function recvQueryRows(ctx, params, requireFilter) {
+  const built = recvBuildConditions(params);
+  if (requireFilter && !built.conds.length) {
+    return { error: recvFail(400, '缺少检索条件：q 或 toEmail/sendEmail/sendName/subject/content/startTime/endTime 至少填一个') };
+  }
+  let size = parseInt(params.size || params.limit, 10) || 20;
+  if (size > 100) size = 100;
+  if (size < 1) size = 1;
+  let num = parseInt(params.num, 10) || 1;
+  if (num < 1) num = 1;
+  const offset = (num - 1) * size;
+  const where = built.conds.length ? ' WHERE ' + built.conds.join(' AND ') : '';
+  const order = params.timeSort === 'asc' ? 'ASC' : 'DESC';
+  const rows =
+    (await ctx.env.db
+      .prepare('SELECT * FROM emails' + where + ' ORDER BY received_at ' + order + ', id ' + order + ' LIMIT ? OFFSET ?')
+      .bind(...built.binds, size, offset)
+      .all()).results || [];
+  const total = (await ctx.env.db.prepare('SELECT COUNT(*) AS c FROM emails' + where).bind(...built.binds).first()).c;
+  return { total: total, rows: rows, filtered: built.conds.length > 0 };
+}
+
+async function recvSearchRows(ctx, params, requireFilter) {
+  const q = await recvQueryRows(ctx, params, requireFilter);
+  if (q.error) return q.error;
+  const base = ctx.url.origin;
+  const out = [];
+  for (const row of q.rows) {
+    // 每封附带深链（标准 JWT，claims：emailId，长期有效，与 mymail-api telegram 深链一致；邮件删除即失效）
+    const token = await recvJwtSign(ctx.env.db, { emailId: row.id });
+    out.push(Object.assign({}, recvMapPublicRow(row), { preview: row.preview || '', link: base + '/telegram/getEmail/' + token }));
+  }
+  return recvOk({ count: q.total, results: out });
+}
+
+function recvQueryParams(ctx) {
+  const params = {};
+  for (const [k, v] of ctx.url.searchParams) params[k] = v;
+  return params;
+}
+
+async function recvSearch(ctx) {
+  const deny = await recvGuard(ctx, 'envelope');
+  if (deny) return deny;
+  return recvSearchRows(ctx, recvQueryParams(ctx), true);
+}
+
+/* 纯文本响应（根路径全收件等纯文本出口） */
+function recvPlainText(text, status) {
+  return new Response(text, {
+    status: status || 200,
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+/* mymail-api 全收件风格单行：时间 | 发件人 -> 收件人 | 主题 | 正文（HTML 清理后压成单行） */
+function recvPlainLine(row, tz) {
+  const extractPure = function (s) {
+    if (!s) return 'Unknown';
+    const m = String(s).match(/<([^>]+)>/);
+    return m ? m[1].trim() : String(s).replace(/["']/g, '').trim();
+  };
+  const sender = extractPure(row.from_addr || '');
+  const recipient = extractPure(row.to_addr || '');
+  const plain = String(row.body_text || '');
+  const html = String(row.body_html || '')
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/p>/gi, ' ')
+    .replace(/<\/?[^>]+(>|$)/g, ' ')
+    .replace(/&nbsp;/g, ' ');
+  const subj = String(row.subject || '').trim();
+  // 纯文本与 HTML 清理结果重复时只留一份，避免正文翻倍
+  const finalBody = plain.replace(/\s+/g, '') === html.replace(/\s+/g, '') ? plain : plain + ' ' + html;
+  const singleLine = (subj + ' | ' + finalBody).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return fmtPubPlainTime(row.received_at, tz) + ' | ' + sender + ' -> ' + recipient + ' | ' + singleLine;
+}
+
+/* 根路径全库接码入口（mymail-api 风格纯文本全收件）：
+   GET /?key=*** 每封一行「时间 | 发件人 -> 收件人 | 主题 | 正文」，条目间空行分隔；
+   同样支持 q/toEmail 等过滤与 limit/num/timeSort（与 /search 一致），只是不带条件也能拉。 */
+async function recvCatchAll(ctx) {
+  if (!ctx.enabled || !(await recvKeyOk(ctx.request, ctx.env, ctx.url))) {
+    return recvFail(401, '暗号错误，无权访问');
+  }
+  const q = await recvQueryRows(ctx, recvQueryParams(ctx), false);
+  if (q.error) return q.error;
+  if (!q.rows.length) return recvPlainText(q.filtered ? '暂无相关邮件' : '没有匹配邮件');
+  const tz = await getSetting(ctx.env.db, 'mailTime', 'original');
+  let out = '';
+  for (const row of q.rows) out += recvPlainLine(row, tz) + '\n\n';
+  return recvPlainText(out);
+}
+
+async function recvBatchDelete(ctx) {
+  const deny = await recvGuard(ctx, 'envelope');
+  if (deny) return deny;
+  const db = ctx.env.db;
+  const params = {};
+  for (const [k, v] of ctx.url.searchParams) params[k] = v;
+  const body = await readBody(ctx.request);
+  for (const k in body) params[k] = body[k];
+  // ids：数组或逗号分隔
+  let ids = [];
+  const rawIds = params.ids;
+  if (Array.isArray(rawIds)) {
+    ids = rawIds.map((x) => parseInt(x, 10)).filter((x) => Number.isInteger(x) && x > 0);
+  } else if (rawIds) {
+    ids = String(rawIds)
+      .split(',')
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((x) => Number.isInteger(x) && x > 0);
+  }
+  let count = 0;
+  if (ids.length) {
+    const ph = ids.map(() => '?').join(',');
+    count = (await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE id IN (' + ph + ')').bind(...ids).first()).c;
+    await db.prepare('DELETE FROM emails WHERE id IN (' + ph + ')').bind(...ids).run();
+  } else {
+    const built = recvBuildConditions(params);
+    if (!built.conds.length) {
+      return recvFail(
+        400,
+        '缺少删除条件：ids 或检索条件（toEmail/sendEmail/sendName/subject/content/q/startTime/endTime）至少填一个'
+      );
+    }
+    const where = ' WHERE ' + built.conds.join(' AND ');
+    count = (await db.prepare('SELECT COUNT(*) AS c FROM emails' + where).bind(...built.binds).first()).c;
+    await db.prepare('DELETE FROM emails' + where).bind(...built.binds).run();
+  }
+  if (count) await logActivity(db, 'mail', '收码 API 批量删除邮件 ' + count + ' 封');
+  return recvOk({ count: count });
+}
+
+/* ---------------- 方言 4：直取（邮件深链令牌 / 邮箱查询码） ---------------- */
+
+function recvSetCache(resp) {
+  resp.headers.set('cache-control', 'public, max-age=604800, immutable');
+  return resp;
+}
+
+async function recvTelegramGetEmail(ctx) {
+  if (!ctx.enabled) return recvFail(401, 'Unauthorized');
+  const db = ctx.env.db;
+  const token = String(ctx.params.token || '');
+  // 邮件深链令牌（标准 JWT，claims：emailId）：渲染 HTML / 纯文本，与注册机深链语义一致
+  if (token.indexOf('.') > 0) {
+    const payload = await recvJwtVerify(db, token);
+    if (!payload || !payload.emailId) return recvSetCache(plainTextResponse('Access denied'));
+    const row = await db.prepare('SELECT * FROM emails WHERE id = ?').bind(Number(payload.emailId)).first();
+    if (!row) return recvSetCache(plainTextResponse('The email does not exist'));
+    if (row.body_html) {
+      // 与公开查信页同款沙箱 iframe 渲染，禁止邮件内脚本执行（防 XSS）
+      return recvSetCache(
+        htmlResponse('<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(row.body_html) + '"></iframe>')
+      );
+    }
+    return recvSetCache(plainTextResponse(row.body_text || ''));
+  }
+  // 邮箱查询码（20 位）：JSON 直取最近 20 封
+  const mb = await db.prepare('SELECT id, address FROM mailboxes WHERE query_code = ?').bind(token).first();
+  if (!mb) return recvFail(404, 'The email does not exist');
+  const rows =
+    (await db.prepare('SELECT * FROM emails WHERE to_addr = ? ORDER BY id DESC LIMIT 20').bind(mb.address).all()).results || [];
+  return recvOk({ address: mb.address, count: rows.length, results: rows.map(recvMapMessage) });
+}
+
+/* ---------------- 路由表：29 条绑定（单点最深 5 重路径别名） ---------------- */
+
+const RECV_MAX_LIMIT = 50;
+
+const RECV_ROUTES = [
+  // 方言 1：cloudflare_temp_email 兼容（15 条）
+  ['POST', '/new_address', recvNewAddress],
+  ['POST', '/api/new_address', recvNewAddress],
+  ['POST', '/admin/new_address', recvNewAddress],
+  ['GET', '/mails', recvMailList],
+  ['GET', '/api/mails', recvMailList],
+  ['GET', '/admin/mails', recvMailList],
+  ['GET', '/parsed_mails', recvMailList],
+  ['GET', '/api/parsed_mails', recvMailList],
+  ['GET', '/mails/:id', recvMailDetail],
+  ['GET', '/api/mails/:id', recvMailDetail],
+  ['GET', '/admin/mails/:id', recvMailDetail],
+  ['GET', '/parsed_mail/:id', recvMailDetail],
+  ['GET', '/api/parsed_mail/:id', recvMailDetail],
+  ['GET', '/settings', recvSettings],
+  ['GET', '/api/settings', recvSettings],
+  // 方言 2：messages（4 条）
+  ['GET', '/messages', recvMessagesGet],
+  ['GET', '/api/messages', recvMessagesGet],
+  ['DELETE', '/messages', recvMessagesDelete],
+  ['DELETE', '/api/messages', recvMessagesDelete],
+  // 方言 3：public 令牌（3 条）
+  ['POST', '/public/genToken', recvGenToken],
+  ['POST', '/public/emailList', recvEmailList],
+  ['POST', '/public/addUser', recvAddUser],
+  // key 全库明文检索与批量删除通道（6 条）
+  ['GET', '/search', recvSearch],
+  ['GET', '/api/search', recvSearch],
+  ['GET', '/admin/search', recvSearch],
+  ['DELETE', '/batchDelete', recvBatchDelete],
+  ['DELETE', '/api/batchDelete', recvBatchDelete],
+  ['DELETE', '/admin/batchDelete', recvBatchDelete],
+  // 方言 4：直取（1 条）
+  ['GET', '/telegram/getEmail/:token', recvTelegramGetEmail],
+];
+
+function recvMatchPattern(pattern, path) {
+  const ps = pattern.split('/');
+  const pp = path.split('/');
+  if (ps.length !== pp.length) return null;
+  const params = {};
+  for (let i = 0; i < ps.length; i++) {
+    if (ps[i].charAt(0) === ':') {
+      params[ps[i].slice(1)] = recvDecode(pp[i]);
+    } else if (ps[i] !== pp[i]) {
+      return null;
+    }
+  }
+  return params;
+}
+
+function recvMatchRoute(method, path) {
+  for (const route of RECV_ROUTES) {
+    if (route[0] !== method) continue;
+    const params = recvMatchPattern(route[1], path);
+    if (params) return { handler: route[2], params: params };
+  }
+  return null;
+}
+
+function recvIsApiPath(path) {
+  for (const route of RECV_ROUTES) {
+    if (recvMatchPattern(route[1], path)) return true;
+  }
+  return false;
+}
+
+const RECV_CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
+  'access-control-allow-headers': 'Authorization, Content-Type, x-admin-auth, x-api-key, api_key, key',
+  'access-control-max-age': '86400',
+};
+
+function recvCors(resp) {
+  for (const k in RECV_CORS_HEADERS) resp.headers.set(k, RECV_CORS_HEADERS[k]);
+  return resp;
+}
+
+async function recvFetch(request, env, url) {
+  const path = url.pathname;
+  // 根路径全库接码入口（GET /?key=*** =「全部接码」，mymail-api 风格纯文本单行流，
+  // 等价 /search 支持全部过滤参数；仅带收码凭据时进入，不带凭据的 / 照常给管理页静态资源）
+  if (path === '/' && request.method === 'GET' && recvExtractKey(request, url)) {
+    const rootEnabled = (await getSetting(env.db, RECV_SWITCH_SETTING, '0')) === '1';
+    return recvCors(await recvCatchAll({ request: request, env: env, url: url, params: {}, enabled: rootEnabled }));
+  }
+  const matched = recvMatchRoute(request.method, path);
+  if (!matched) {
+    if (request.method !== 'OPTIONS' || !recvIsApiPath(path)) return null;
+    return recvCors(new Response(null, { status: 204 }));
+  }
+  // GET /api/settings 与后台设置接口同名：不带收码 key 凭据的请求交回 handleApi
+  if (path === '/api/settings' && request.method === 'GET' && !recvExtractKey(request, url)) return null;
+  const enabled = (await getSetting(env.db, RECV_SWITCH_SETTING, '0')) === '1';
+  const resp = await matched.handler({ request: request, env: env, url: url, params: matched.params, enabled: enabled });
+  return recvCors(resp);
+}
+
+
+

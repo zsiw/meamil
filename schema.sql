@@ -1,0 +1,71 @@
+-- Meamil 数据表结构（参考用）
+-- Worker 在首次请求时会自动执行等价建表语句，正常部署无需手动执行本文件。
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS domains (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  domain       TEXT UNIQUE NOT NULL,
+  status       INTEGER DEFAULT 1,
+  created_at   TEXT,
+  nameservers  TEXT,
+  cf_zone_id   TEXT,
+  active       INTEGER DEFAULT 0,
+  route_status INTEGER DEFAULT 0,
+  https_on     INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS mailboxes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  address    TEXT UNIQUE NOT NULL,
+  query_code TEXT,
+  status     INTEGER DEFAULT 1,
+  created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS emails (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  mailbox     TEXT,
+  from_name   TEXT,
+  from_addr   TEXT,
+  to_addr     TEXT,
+  subject     TEXT,
+  preview     TEXT,
+  body_html   TEXT,
+  body_text   TEXT,
+  raw_src     TEXT,
+  received_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS activity (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  type       TEXT,
+  detail     TEXT,
+  created_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_emails_to   ON emails (to_addr);
+CREATE INDEX IF NOT EXISTS idx_emails_time ON emails (received_at);
+CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
+
+-- settings 表初始数据（首次请求自动写入）：
+--   username  = admin
+--   password  = sha256('123456')
+--   secret    = 随机生成（会话/令牌签名密钥）
+--   mailTime  = original （原时间） / china （中国时区 UTC+8）
+-- 其他 settings 键（按需写入）：
+--   cf_api_token = Cloudflare API Token（域名管理页 CF 设置写入）
+--   cf_account_id = Cloudflare 账号 ID（自动缓存 / 手动指定）
+--   cf_worker_name = 邮件路由目标 Worker 名称（默认 meamil）
+--   recvApi = 收码 API 功能开关（'0' 关 / '1' 开，关=全部收码路由 401）
+--   apiKey = 收码 API 共用 key（5 种传法，fail-closed）
+--   publicToken = /public/genToken 签发的动态令牌（单活）
+-- domains 表字段说明：
+--   status       启用状态（1/0，域名活动后才能开启）
+--   nameservers  Cloudflare 名称服务器（换行分隔，通常两条）
+--   cf_zone_id   Cloudflare Zone ID
+--   active       活动状态（1/0，域名已解析托管到 Cloudflare）
+--   route_status 邮件路由开关（1/0，活动后才能启用）

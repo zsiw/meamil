@@ -1,0 +1,152 @@
+# Meamil - 域名邮箱管理
+
+基于 **Cloudflare Workers + D1 + Static Assets** 的域名邮箱（临时/自建域名邮箱）管理后台：`worker.js` 只写接口，管理界面由 Cloudflare 静态资源直接提供（更快、不消耗 Worker 请求额度）。
+
+- 📊 **数据仪表盘**：收件数量 / 邮箱数量 / 今日收件 / 域名数量 / 运行概况（近 7 日趋势）/ 最近活动
+- 📮 **全部邮箱**：工具栏 + 表头 + 数据行三段式表格，支持搜索、状态筛选、排序、批量删除、状态开关、编辑、批量添加，以及**🎲 随机生成**（多选域名 + 域名分配开关（均匀轮流/随机分配） + 生成数量 + 邮箱前缀位数范围 + 前缀字符类型：混合/字母/数字/前字母+数字/前数字+字母，批量随机生成邮箱并自动配 20 位唯一查询码，查询码支持前缀补齐）
+- 🌐 **域名管理**：三段式表格（工具栏 + 表头 + 数据行），支持**批量添加托管域名**、搜索、状态筛选、**CF 设置（添加 API Token）**、刷新同步、批量删除、**⚠清除CF域名**（批量彻底删除选中域名在 Cloudflare 上的 Zone，自定义弹窗双重确认，需 Token 具备 Zone:Delete 权限）；CF 设置里**令牌类型可选「用户令牌」/「账户令牌」**（单选切换，选中后展出对应填写框：用户令牌只需填 Token；账户令牌额外填账户 ID），并自动按 `cfat_` 前缀识别已存令牌的类型；**已存 Token / 账户 ID / Worker 名称打开弹窗即回显**；对接 Cloudflare API：**自动加入免费计划**、**自动获取已分配的名称服务器**（上下两条显示）、活动状态（解析托管是否完成）、启用状态 / 邮件路由开关（域名活动后才能开启）；开启邮件路由时**自动把 catch-all 规则改为「发送到 Worker」并启用**（同步时自动修复）；域名托管**活动成功后自动开启 Cloudflare「始终使用 HTTPS」**（首次生效后打标不重复处理，开启失败下次同步自动重试；Token 需额外具备 Zone → Zone Settings → Edit 权限）
+- ✉ **全部邮件**：筛选工具栏 + 表头 + 数据行三段式表格（复选框 / 邮件 / 收件时间 / 操作），支持搜索（发件人 / 主题 / 邮箱 / 域名）、**收件时间排序**（点表头切换升/降序，服务端排序，翻页后排序依然正确）、全选、**行内删除** / 批量删除、**邮件清除**（条件批量清除）、刷新、正文查看
+- ⚙ **系统设置**：修改登录用户名 / 密码、邮件时间（原时间 / 中国时区）、登录验证码开关、公开查信页纯文本开关、**公开查信页显示封数**（1-1000，默认 200）、通配域名、邮件保留期、**收码 API 设置模块（共用 key + 功能开关）**
+- 🔌 **收码 API（注册机 / 自动化对接）**：后台一键开启 **29 条收码路由**（4 种收码方言 / 5 种 api_key 传法 / 单点最深 5 重路径别名），外加 **key 全库明文检索与批量删除通道**；全部路由共用一把 key，鉴权 fail-closed，详见下文「收码 API」章节
+- 🔒 **密码 / 密钥掩码 + 回显**：Cloudflare API Token（用户/账户令牌）**打开弹窗即回填已存值**，默认星号掩码、右侧眼睛图标一点就看全（**无二次确认**）；保存后不清空，下次打开依旧回显。登录密码 / 新密码仍为星号掩码 + 眼睛图标，但**不回显**（存的是 SHA-256 哈希，单向不可逆）。敏感字段自动套用，新增字段写 `type="password"` 或 `data-secret` 即可；**查询码保持明文**，便于直接核对与复制分享。
+
+所有配置（用户名、密码、域名、时区等）全部保存在 D1 数据库中，数据表在首次请求时**自动创建**。
+
+## 部署（Cloudflare 控制台，浏览器操作）
+
+### 方式 A：连接 Git 仓库部署（推荐，全自动 ✅）
+
+1. Cloudflare 控制台 → Workers 和 Pages → 创建 → **导入存储库 (Import a repository)**，选择 `xzek/meamil`。
+2. 保持默认设置直接部署。
+
+就这么简单：`wrangler.toml` 中已声明 D1 绑定（变量名 `db`，数据库名 `meamil`），部署时 Cloudflare 会**自动创建 D1 数据库并完成绑定**（官方 Automatic provisioning 功能）；构建命令会自动执行生成静态资源（`public/`），数据表和初始配置（admin/123456 等）由 Worker 在首次请求时**自动创建写入**。
+
+### 方式 B：命令行部署（wrangler）
+
+```bash
+npm install                   # 安装构建依赖（esbuild）
+npm run build                 # 生成静态资源 public/（wrangler deploy 时也会自动执行）
+npx wrangler d1 create meamil # 自动建库部署可跳过此步；手动建库则把 database_id 填入 wrangler.toml
+npx wrangler deploy
+```
+
+> 小技巧：`wrangler.toml` 中的 `addresses` 字段可让 wrangler 部署时自动接管 Email Routing 规则（见文件内注释）。
+
+> ⚠️ 管理界面已改为 **Static Assets** 静态资源（需构建产物 `public/`），不再支持「控制台编辑器粘贴代码」部署，请使用以上两种方式之一。
+
+### 通用步骤：配置 Email Routing（收信）
+   你的域名 → Email Routing → 路由规则 → 创建规则：
+   - 操作 (Action)：**发送到 Worker (Send to a Worker)**
+   - 目标 Worker：`meamil`
+   - 收件人匹配：`*@your-domain.com`（全部地址）
+
+   > 首次使用需在 Email Routing 页面启用并按提示添加 MX/TXT 记录。
+
+**登录后台**
+   访问 `https://meamil.<你的子域>.workers.dev/`（即 admin.html 页面），默认账号：**admin / 123456**（登录后请在「系统设置」中修改）。
+
+## 使用流程
+
+1. 「系统设置」→ 添加你要收信的**域名**（如 `example.com`）。
+2. 「全部邮箱」→ 添加邮箱（如 `hi@example.com`），状态开关控制是否收信；每行「查询码」列可点击直达公开查询页，旁边 📋 图标可复制「邮箱---https://域名/查询码」格式文本。
+3. 向该邮箱发信，邮件自动落库到 D1，在「全部邮件」中查看。
+4. 「邮件清除」支持按 **发件人 / 主题 / 发件人邮箱 / 收件人邮箱 / 日期范围** + **等值 / 包含** 匹配方式批量清除邮件。
+
+> **通配自动建号**：已添加域名下**任意地址**（如 `abc@example.com`）来信即自动收下——邮件进入「全部邮件」，同时该地址**自动加入「全部邮箱」**（启用状态），无需提前手动创建；手动添加也依然可用。停用过的邮箱不再收信。
+>
+> **查询码免登录查信**：每个邮箱有一个查询码（添加时自动生成，可在编辑里自定义），访问 `https://<worker域名>/查询码` **直接显示该邮箱最新的一封邮件**（免登录，无需列表页）；`/查询码?m=邮件ID` 可查看指定一封。页面下方列出该邮箱最近的历史邮件供点选浏览，**显示封数默认 200**，可在「系统设置」→「公开查信页」→「显示封数」中调整（1-1000，点击「保存」生效）。
+
+## 项目结构
+
+```
+meamil/
+├── worker.js      # 接口层：/api/*、收信处理、公开查询页（/<查询码>）
+├── src/           # 管理界面源码（index.html 模板 + admin.css + admin.js + _headers）
+├── build.mjs      # 构建脚本：esbuild 压缩 + 内容哈希文件名 → 输出 public/
+├── public/        # 构建产物（静态资源，边缘直接提供，可提交入库）
+├── package.json   # 构建依赖（esbuild）
+├── wrangler.toml  # 部署配置（Static Assets + D1 绑定）
+├── schema.sql     # 数据表结构（参考，自动建表）
+└── README.md
+```
+
+## 收码 API（注册机 / 自动化对接）
+
+后台「系统设置 → 收码 API」模块可开启 **29 条收码路由**，供注册机 / 自动化脚本（any-auto-register、turb-gpt-free-register、Tavily 注册机、cloudflare_temp_email 适配器等）把本服务当收码后端，自动建址、取码、清箱。**全部路由共用一把 key**（后台配置，字母+数字 1-128 位长度完全自定义（如 888），首次开启自动生成 48 位随机 key），支持 **5 种传法**：
+
+| # | 传法 |
+|---|------|
+| 1 | `Authorization: Bearer <key>` |
+| 2 | `x-admin-auth: <key>` |
+| 3 | `x-api-key: <key>` |
+| 4 | `?key=<key>` |
+| 5 | `?api_key=<key>` |
+
+鉴权一律 fail-closed：**开关未开 / key 未配置 / 不匹配 → 401**（常数时间比较，防时序侧信道）。
+
+### 4 种收码方言（29 条路由 = 15 + 4 + 3 + 6 + 1，单点最深 5 重路径别名）
+
+**方言 1 · cloudflare_temp_email 兼容**（15 条：无前缀、`/api`、`/admin` 三套路径别名）
+
+| 路由（× 3 套前缀别名） | 说明 |
+|---|---|
+| `POST /new_address` | 建地址 → `{address, email, jwt, token, address_id}`；`name` 传完整邮箱时自动拆域名；域名缺省取首个启用域名 |
+| `GET /mails?address=&limit=&offset=` | 收码列表 → `{results:[…], count}`（行内含 `raw`/`text`/`html[]`，`limit`≤50） |
+| `GET /mails/:id` | 单封详情（**5 重路径别名**：`/mails/:id`、`/api/mails/:id`、`/admin/mails/:id`、`/parsed_mail/:id`、`/api/parsed_mail/:id`） |
+| `GET /settings` | `{address, send_balance}`（注册机探测用） |
+| `GET /parsed_mails` | `/mails` 别名 |
+
+鉴权二选一：`Authorization: Bearer <地址令牌>`（`new_address` 签发的**标准 HS256 JWT**（claims：`address`/`email`），30 天有效，此时无需 `?address=`）或 key + `?address=`。
+
+**方言 2 · messages**（4 条，mail.tm / Tavily 风格）
+
+- `GET /messages?address=&limit=`（+ `/api/messages`）：默认最新 3 封，`limit` 1~10；**内容协商**——带 `Authorization` 头时返回 `{messages:[...]}`，否则裸数组
+- `DELETE /messages?address=`（+ `/api/messages`）：清空该地址全部邮件 → `{success:true}`
+
+> 邮件行内 `created_at` 统一为 `YYYY-MM-DD HH:mm:ss`（UTC），与 mymail-api 返回格式完全一致（方言 1/2/4 的邮件行同格式）。无主题邮件的 `subject`、纯文本邮件的 `html` 也与 mymail-api 逐方言一致：cf 兼容/parsed → `""` / `[]`（messages 及查询码直取 → `null` / `null`）。
+
+**方言 3 · public 令牌**（3 条，`{code, message, data}` 信封）
+
+- `POST /public/genToken`：管理员账号密码 → 动态令牌（存 D1，单活；新令牌使旧令牌失效）
+- `POST /public/emailList`：条件明文检索（动态令牌或共用 key）；`toEmail/sendEmail/sendName/subject/content` + `num/size/timeSort`，值含 `%` 按原样、否则自动前后模糊
+- `POST /public/addUser`：批量建邮箱 `{list:[{email}]}`（域名须已在「域名管理」登记）
+
+**方言 4 · 直取**（1 条）
+
+- `GET /telegram/getEmail/:token`：
+  - token 为 **邮件深链令牌**（标准 HS256 JWT，claims：`emailId`，`/search` 结果自带，长期有效、邮件删除即失效）→ 渲染 HTML / 纯文本（`Cache-Control: immutable`）
+  - token 为 **邮箱查询码**（20 位）→ JSON 直取该邮箱最近 20 封
+
+### 根路径全库接码入口
+
+- `GET /?key=*** =「**全部接码**」：无条件返回全库最新邮件，输出与 **mymail-api 全收件一致的纯文本**：每封一行 `时间 | 发件人 -> 收件人 | 主题 | 正文`（HTML 自动清理压成单行，条目间空行分隔，时间随「邮件时间」设置）；同样支持 `q` / 定向字段 / 时间范围过滤与 `limit`（默认 20，最大 100）/ `num` 翻页 / `timeSort`——参数与 `/search` 完全一致，只是**不带条件也能拉**。
+- 无邮件时返回「没有匹配邮件」，带过滤无命中返回「暂无相关邮件」；key 错误或收码 API 未开启返回 `{"code":401,"message":"暗号错误，无权访问"}`（fail-closed）。
+- 不带凭据访问 `/` 仍是管理后台（登录页）。
+- 需要 `wrangler.toml` 中 `[assets] run_worker_first = ["/"]`（本仓库已配置：根路径请求先过 Worker，其余静态资源仍由边缘免费直出）。
+
+### key 全库明文检索与批量删除通道（6 条）
+
+- `GET /search`（+ `/api`、`/admin` 别名）：`q` 全字段明文模糊（收发地址 / 发件人 / 主题 / 预览 / 正文），或定向 `toEmail/sendEmail/sendName/subject/content` + `startTime/endTime`，`num/size/timeSort` 翻页排序，返回 `{count, results}`，每封附深链（标准 HS256 JWT，claims：`emailId`）
+- `DELETE /batchDelete`（+ `/api`、`/admin` 别名）：`ids`（数组或逗号分隔）或同款检索条件批量删除 → `{count}`；**无任何条件直接 400**（防误删全库）
+
+```bash
+# 例子（key 五种传法任选）
+curl -X POST 'https://mail.example.com/new_address' -H 'x-admin-auth: <key>' -d '{"name":"auto123"}'
+curl 'https://mail.example.com/mails?address=auto123@example.com&key=<key>'
+curl 'https://mail.example.com/search?q=123456&key=<key>'
+curl -X DELETE 'https://mail.example.com/batchDelete' -H 'x-admin-auth: <key>' -d '{"q":"123456"}'
+```
+
+> 路由测试：`npm test`（静态审计 29 条路由 / 方言分组 / 别名深度 / 5 种传法 + node:sqlite 冒烟全部方言）。
+>
+> 查询码保留字已扩充（`mails` / `messages` / `settings` / `new_address` / `parsed_mails` / `parsed_mail` / `search` / `batchdelete`），这些词不能作为查询码，避免与收码路由冲突。
+
+## 说明
+
+- **D1 绑定**：变量名固定为 `db`，数据库名 `meamil`。
+- **自动建表**：`settings / domains / mailboxes / emails / activity` 首次请求自动创建。
+- **查询码**：`mailboxes.query_code`（4-32 位字母/数字/_/-，全局唯一；不填时自动生成 **20 位大写字母+数字**唯一码）。「随机生成」支持设置查询码前缀（≤20 位），自动随机补齐到 20 位。
+- **静态资源与缓存**：管理界面（HTML 壳 + CSS + JS）由 Cloudflare Static Assets 直接提供，不消耗 Worker 请求额度；CSS/JS 采用**内容哈希文件名 + 一年 `immutable` 长缓存**（重复打开零请求），HTML 壳 `no-cache` 保证部署后立即生效。
+- **安全**：密码以 SHA-256 哈希存入 D1；会话使用 HMAC 签名 Cookie（密钥随机生成存 D1）；邮件正文在沙箱 iframe 中渲染，禁止脚本执行。
+- **收码 API**：地址令牌 / 邮件深链令牌均为**标准 HS256 JWT**（claims 与 mymail-api 一致：`address`/`email`、`emailId`；签名密钥复用会话 secret，外部 JWT 库可解码校验）；共用 key 常数时间比较，fail-closed；`GET /api/settings` 不带 key 凭据时仍归后台会话接口，不会被收码路由抢走。
+- **时区**：「邮件时间」设置为「中国时区」时，列表时间按 UTC+8 显示；「原时间」按 UTC 显示。
