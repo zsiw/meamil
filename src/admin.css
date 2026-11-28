@@ -320,6 +320,9 @@ td:last-child, th:last-child { text-align: right; }
 }
 .em-table td.mail-time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 
+/* ===== 添加时间列（邮箱表 / 域名表共用） ===== */
+.c-time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
+
 /* ===== 开关 ===== */
 .switch-row {
   display: flex; align-items: center; justify-content: space-between;

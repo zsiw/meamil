@@ -306,7 +306,7 @@ async function loadMailboxes(){
 
 function renderMailboxes(items){
   var html = '';
-  if (!items.length) html = '<tr><td colspan="6"><div class="empty">暂无邮箱</div></td></tr>';
+  if (!items.length) html = '<tr><td colspan="7"><div class="empty">暂无邮箱</div></td></tr>';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var checked = S.mbSel[it.id] ? ' checked' : '';
@@ -316,6 +316,7 @@ function renderMailboxes(items){
       '<td>' + (it.query_code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(it.query_code) + '" target="_blank" title="点击打开公开查询页">' + esc(it.query_code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
       '<td>' + it.cnt + '</td>' +
       '<td><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
       '<td><div class="row-actions"><button class="link-btn mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '">编辑</button></div></td>' +
       '</tr>';
   }
@@ -773,7 +774,7 @@ function renderDomainTable(){
   var items = list.slice((S.dmPage - 1) * size, S.dmPage * size);
   renderPager($('dm-pagination'), S.dmPage, pages, list.length, size, function(p){ S.dmPage = p; renderDomainTable(); }, function(sz){ S.dmSize = sz; S.dmPage = 1; renderDomainTable(); });
   var html = '';
-  if (!items.length) html = '<tr><td colspan="7"><div class="empty">暂无域名</div></td></tr>';
+  if (!items.length) html = '<tr><td colspan="8"><div class="empty">暂无域名</div></td></tr>';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var ns = it.nameservers.length
@@ -789,6 +790,7 @@ function renderDomainTable(){
       '<td>' + tag + '</td>' +
       '<td><div class="switch' + (it.status ? ' on' : '') + dis + '" data-act="status" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
       '<td><div class="switch' + (it.route_status ? ' on' : '') + dis + '" data-act="route" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
+      '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
       '<td><div class="row-actions"><button class="btn btn-danger btn-sm dm-del" data-id="' + it.id + '" data-domain="' + esc(it.domain) + '">删除</button></div></td>' +
       '</tr>';
   }
