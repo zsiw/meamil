@@ -323,6 +323,13 @@ td:last-child, th:last-child { text-align: right; }
 /* ===== 添加时间列（邮箱表 / 域名表共用） ===== */
 .c-time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 
+/* ===== 删除提示里的锚点：跳转到「规则邮箱」定位该邮箱 ===== */
+.jump-link {
+  color: var(--primary); font-weight: 600; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.jump-link:hover { opacity: .78; }
+
 /* ===== 开关 ===== */
 .switch-row {
   display: flex; align-items: center; justify-content: space-between;

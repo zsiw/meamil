@@ -9,6 +9,7 @@ var S = {
   cfConfigured: false, cfMasked: '', cfAccount: '', cfWorker: 'meamil', cfType: 'user', cfToken: '',
   cfg: null, editingMbId: 0, viewMail: null, viewRawMode: false, mbrDomMode: 'round',
   mbScope: '', // 邮箱模块数据范围：'' = 全部邮箱，'rule' = 规则邮箱（两个菜单共用同一套模块）
+  mbJump: '',  // 从删除提示的锚点跳过来时带的搜索词，用于在「规则邮箱」里定位该邮箱
   captchaEnabled: false, captchaToken: ''
 };
 
@@ -179,6 +180,7 @@ function askConfirm(opts){
   $('confirm-title').textContent = opts.title || '确认操作';
   $('confirm-text').innerHTML = opts.html || esc(opts.text || '');
   $('confirm-ok').textContent = opts.okText || '确定';
+  $('confirm-cancel').style.display = opts.hideCancel ? 'none' : '';
   openMask('mask-confirm');
   return new Promise(function(resolve){ _confirmResolve = resolve; });
 }
@@ -255,7 +257,15 @@ function switchPage(page){
   // 顺带重置检索/翻页/勾选，避免两套视图互相串状态。
   if (secOf(page) === 'mailboxes') {
     var sc = (page === 'rule') ? 'rule' : '';
-    if (S.mbScope !== sc) {
+    var jump = S.mbJump || '';
+    if (jump) {
+      // 从「全部邮箱」删除提示的锚点跳过来：带上搜索词，直接定位到那个邮箱
+      S.mbScope = sc;
+      S.mbQuery = jump; S.mbStatus = ''; S.mbPage = 1; S.mbSel = {};
+      S.mbJump = '';
+      var je = $('mb-search'); if (je) je.value = jump;
+      var jv = $('mb-status'); if (jv) jv.value = '';
+    } else if (S.mbScope !== sc) {
       S.mbScope = sc;
       S.mbQuery = ''; S.mbStatus = ''; S.mbPage = 1; S.mbSel = {};
       var se = $('mb-search'); if (se) se.value = '';
@@ -495,6 +505,20 @@ async function deleteMailboxes(){
       okText: '移出'
     }))) return;
   } else {
+    // 全部邮箱页：已在「规则邮箱」里使用的不允许直接删，提示并锚点跳转过去处理
+    var hit = [];
+    for (var hi = 0; hi < ids.length; hi++) {
+      var itm = S.mbIndex[ids[hi]];
+      if (itm && itm.rule) hit.push(itm);
+    }
+    if (hit.length) {
+      var target = hit.length === 1 ? hit[0].address : '';
+      var escAttr = function(s){ return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); };
+      var link = '<a class="jump-link" href="javascript:void(0)" onclick="gotoRuleMailbox(\'' + escAttr(target) + '\')">规则邮箱删除</a>';
+      var extra = hit.length > 1 ? '<div class="hint">选中 ' + hit.length + ' 个邮箱都在「规则邮箱」里，请逐个移出后再删。</div>' : '';
+      await askConfirm({ title: '无法删除', html: '已在规则邮箱里使用，请先去' + link + '！' + extra, okText: '知道了', hideCancel: true });
+      return;
+    }
     if (!(await askConfirm({ text: '确定删除选中的 ' + ids.length + ' 个邮箱？', okText: '删除' }))) return;
   }
   try {
@@ -504,6 +528,14 @@ async function deleteMailboxes(){
     loadMailboxes();
   } catch (e) {}
 }
+
+/* 删除提示里的锚点：跳到「规则邮箱」并定位到该邮箱 */
+function gotoRuleMailbox(address){
+  closeConfirm(false);
+  S.mbJump = address || '';
+  switchPage('rule');
+}
+window.gotoRuleMailbox = gotoRuleMailbox;
 
 /* ---------- 批量导出邮箱（邮箱---https://域名/查询码） ---------- */
 function downloadText(filename, text){

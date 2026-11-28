@@ -197,13 +197,39 @@ const addr = (r) => (r.body.items || []).map((x) => x.address).sort();
   eq(sqlite.prepare('SELECT COUNT(*) AS c FROM emails WHERE to_addr = ?').get('keep@example.com').c, 1,
     '移出后：已收邮件不丢');
 
-  // 全部邮箱页「删除」= 真删行
-  await call(worker, env, '/api/mailboxes', { method: 'DELETE', body: { ids: [ids['gone@example.com']], unrule: false }, headers: H(cookie) });
+  // 全部邮箱页删除规则邮箱 → 被拦截（必须先去「规则邮箱」移出）
+  const block = await call(worker, env, '/api/mailboxes', { method: 'DELETE', body: { ids: [ids['gone@example.com']], unrule: false }, headers: H(cookie) });
+  eq(block.status, 409, '全部邮箱删规则邮箱：后端拦截 409');
+  ok(/已在规则邮箱里使用/.test(block.body.error), '拦截提示文案含「已在规则邮箱里使用」');
+  ok(/gone@example\.com/.test(block.body.error), '拦截提示列出被占用的邮箱');
+  const allB = await call(worker, env, '/api/mailboxes', { headers: H(cookie) });
+  ok(addr(allB).includes('gone@example.com'), '拦截后：邮箱仍在（未被误删）');
+
+  // 先去「规则邮箱」移出，再从「全部邮箱」删 → 成功（两步走）
+  await call(worker, env, '/api/mailboxes', { method: 'DELETE', body: { ids: [ids['gone@example.com']], unrule: true }, headers: H(cookie) });
+  const del2 = await call(worker, env, '/api/mailboxes', { method: 'DELETE', body: { ids: [ids['gone@example.com']], unrule: false }, headers: H(cookie) });
+  eq(del2.status, 200, '移出后再删：成功');
   const ruleC = await call(worker, env, '/api/mailboxes?scope=rule', { headers: H(cookie) });
   const allC = await call(worker, env, '/api/mailboxes', { headers: H(cookie) });
-  ok(!addr(ruleC).includes('gone@example.com'), '真删后：不在「规则邮箱」');
-  ok(!addr(allC).includes('gone@example.com'), '真删后：也不在「全部邮箱」');
-  eq(sqlite.prepare('SELECT COUNT(*) AS c FROM mailboxes').get().c, 1, '真删后：表里只剩 keep@example.com');
+  ok(!addr(ruleC).includes('gone@example.com'), '删后：不在「规则邮箱」');
+  ok(!addr(allC).includes('gone@example.com'), '删后：也不在「全部邮箱」');
+  eq(sqlite.prepare('SELECT COUNT(*) AS c FROM mailboxes').get().c, 1, '删后：表里只剩 keep@example.com');
+
+  // 混选：只要有一个是规则邮箱，整批都拦（避免部分删除）
+  await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'mix-rule@example.com', rule: 1 }, headers: H(cookie) });
+  await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'mix-plain@example.com', rule: 0 }, headers: H(cookie) });
+  const before2 = await call(worker, env, '/api/mailboxes', { headers: H(cookie) });
+  const ids2 = {};
+  for (const it of before2.body.items) ids2[it.address] = it.id;
+  const mix = await call(worker, env, '/api/mailboxes', {
+    method: 'DELETE',
+    body: { ids: [ids2['mix-rule@example.com'], ids2['mix-plain@example.com']], unrule: false },
+    headers: H(cookie),
+  });
+  eq(mix.status, 409, '混选含规则邮箱：整批拦截');
+  const after2 = await call(worker, env, '/api/mailboxes', { headers: H(cookie) });
+  ok(addr(after2).includes('mix-rule@example.com') && addr(after2).includes('mix-plain@example.com'),
+    '整批拦截：两个都未被误删（含普通邮箱）');
 }
 
 /* ========== 场景 5：移出后可加回（避免单向陷阱） ========== */

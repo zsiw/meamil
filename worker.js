@@ -976,7 +976,7 @@ async function handleApi(request, env, url) {
     const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
     if (!ids.length) return json({ error: '请选择要操作的邮箱' }, 400);
     // 「规则邮箱」页的删除 = 移出规则列表（仅清 rule 标志），邮箱本体、查询码、已收邮件
-    // 全部保留在「全部邮箱」里；「全部邮箱」页的删除才是真删行（该邮箱同时从规则列表消失）。
+    // 全部保留在「全部邮箱」里。
     if (body.unrule) {
       for (const id of ids) {
         const mb = await db.prepare('SELECT address, rule FROM mailboxes WHERE id = ?').bind(id).first();
@@ -987,6 +987,16 @@ async function handleApi(request, env, url) {
         .bind(...ids)
         .run();
       return json({ ok: true, removed: ids.length });
+    }
+    // 「全部邮箱」不得直接删除仍在「规则邮箱」里使用的邮箱：必须先去「规则邮箱」移出，
+    // 两步走避免误删。后端同时拦截，绕过前端也删不掉。
+    const ruleUsed = [];
+    for (const id of ids) {
+      const mb = await db.prepare('SELECT address, rule FROM mailboxes WHERE id = ?').bind(id).first();
+      if (mb && mb.rule) ruleUsed.push(mb.address);
+    }
+    if (ruleUsed.length) {
+      return json({ error: '已在规则邮箱里使用，请先去规则邮箱删除：' + ruleUsed.join('、') }, 409);
     }
     for (const id of ids) {
       const mb = await db.prepare('SELECT address FROM mailboxes WHERE id = ?').bind(id).first();
