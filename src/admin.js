@@ -1,0 +1,1358 @@
+(function(){
+'use strict';
+
+var S = {
+  page: 'dashboard',
+  mbSortKey: 'created_at', mbSortDir: 'desc', mbSel: {}, mbIndex: {}, mbQuery: '', mbStatus: '', mbPage: 1, mbSize: 20,
+  emSel: {}, emPage: 1, emTotal: 0, emQuery: '', emSortKey: 'received_at', emSortDir: 'desc', emSize: 20,
+  dmItems: [], dmSel: {}, dmQuery: '', dmFilter: '', dmSortKey: 'domain', dmSortDir: 'asc', dmPage: 1, dmSize: 20,
+  cfConfigured: false, cfMasked: '', cfAccount: '', cfWorker: 'meamil', cfType: 'user', cfToken: '',
+  cfg: null, editingMbId: 0, viewMail: null, viewRawMode: false, mbrDomMode: 'round',
+  captchaEnabled: false, captchaToken: ''
+};
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+
+/* ---------- 分页（Naive UI Pagination 风格，三个列表统一：共N条 + 页码 + 每页条数，无跳页器） ---------- */
+var PAGE_SIZE = 20;                        // 默认每页条数
+var PAGE_SIZE_OPTIONS = [10, 20, 50, 100]; // 每页条数可选项
+
+function pagerHtml(page, pages, total, size){
+  // 页码窗口：以当前页为中心最多 7 个连续页；两端用省略号衔接首页/末页（如 1 2 3 4 5 6 7 … 20）
+  var nums = []; // 0 代表省略号
+  var W = 7;
+  if (pages <= W) {
+    for (var i = 1; i <= pages; i++) nums.push(i);
+  } else {
+    var start = Math.min(Math.max(1, page - 3), pages - W + 1);
+    var end = start + W - 1;
+    if (start > 1) {
+      nums.push(1);
+      if (start > 2) nums.push(0);
+    }
+    for (var p = start; p <= end; p++) nums.push(p);
+    if (end < pages) {
+      if (end < pages - 1) nums.push(0);
+      nums.push(pages);
+    }
+  }
+  // 左：共 N 条
+  var h = '<span class="pg-total">共 ' + total + ' 条</span>';
+  // 中：上一页 / 页码 / 下一页
+  h += '<div class="pg-nums">';
+  h += '<button class="pg-item pg-btn" data-p="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + ' title="上一页">‹</button>';
+  for (var i = 0; i < nums.length; i++) {
+    h += nums[i] === 0
+      ? '<span class="pg-item pg-ellipsis">…</span>'
+      : '<button class="pg-item' + (nums[i] === page ? ' active' : '') + '" data-p="' + nums[i] + '">' + nums[i] + '</button>';
+  }
+  h += '<button class="pg-item pg-btn" data-p="' + (page + 1) + '"' + (page >= pages ? ' disabled' : '') + ' title="下一页">›</button>';
+  h += '</div>';
+  // 右：每页条数（N/页）
+  h += '<div class="pg-size"><select class="pg-size-sel" aria-label="每页条数">';
+  for (var j = 0; j < PAGE_SIZE_OPTIONS.length; j++) {
+    var o = PAGE_SIZE_OPTIONS[j];
+    h += '<option value="' + o + '"' + (o === size ? ' selected' : '') + '>' + o + '/页</option>';
+  }
+  h += '</select></div>';
+  return h;
+}
+
+function renderPager(el, page, pages, total, size, go, onSize){
+  if (!el) return;
+  el.innerHTML = pagerHtml(page, pages, total, size);
+  el.onclick = function(e){
+    var t = e.target;
+    while (t && t !== el && !t.getAttribute('data-p')) t = t.parentNode;
+    if (!t || t === el) return;
+    var p = parseInt(t.getAttribute('data-p'), 10);
+    if (!isNaN(p) && p >= 1 && p <= pages && p !== page) go(p);
+  };
+  var sel = el.querySelector('.pg-size-sel');
+  if (sel && onSize) {
+    sel.addEventListener('change', function(){
+      var sz = parseInt(this.value, 10);
+      if (!isNaN(sz) && sz > 0 && sz !== size) onSize(sz);
+    });
+  }
+}
+
+/* ---------- 密码 / 密钥输入框：右侧眼睛切换明文（默认星号掩码） ---------- */
+var EYE_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+var EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+function toggleSecret(inp, btn){
+  var shown = inp.getAttribute('type') === 'text';
+  inp.setAttribute('type', shown ? 'password' : 'text');
+  btn.innerHTML = shown ? EYE_OPEN : EYE_OFF;
+  btn.classList.toggle('on', !shown);
+  btn.title = shown ? '显示' : '隐藏';
+  btn.setAttribute('aria-label', shown ? '显示' : '隐藏');
+}
+
+/* 给所有密码/密钥输入框套上眼睛图标；新加字段只要写 type="password" 或 data-secret 即可自动生效 */
+function enhanceSecretFields(){
+  var list = document.querySelectorAll('input[type="password"], input[data-secret]');
+  for (var i = 0; i < list.length; i++) {
+    var inp = list[i];
+    if (inp.getAttribute('data-secret-ready')) continue;
+    inp.setAttribute('data-secret-ready', '1');
+    if (inp.getAttribute('type') !== 'password') inp.setAttribute('type', 'password');
+    // 先量原间距，再换容器，避免被 :first-of-type 之类的规则吃掉
+    var mt = window.getComputedStyle(inp).marginTop;
+    var wrap = document.createElement('div');
+    wrap.className = 'secret-wrap';
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp);
+    if (mt && mt !== '0px') { wrap.style.marginTop = mt; inp.style.marginTop = '0'; }
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secret-eye';
+    btn.title = '显示';
+    btn.setAttribute('aria-label', '显示');
+    btn.innerHTML = EYE_OPEN;
+    wrap.appendChild(btn);
+    btn.addEventListener('click', function(){ toggleSecret(this.parentNode.querySelector('input'), this); });
+  }
+}
+
+async function api(path, opts){
+  opts = opts || {};
+  var res = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: 'same-origin'
+  });
+  if (res.status === 401) { showLogin(); throw new Error('未登录'); }
+  var j = await res.json();
+  if (j && j.error) { toast(j.error); throw new Error(j.error); }
+  return j;
+}
+
+function toast(msg){
+  var t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast show';
+  clearTimeout(t._h);
+  t._h = setTimeout(function(){ t.className = 'toast'; }, 2600);
+}
+
+function copyText(t){
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(t).then(function(){ toast('已复制'); }, function(){ fallbackCopy(t); });
+    return;
+  }
+  fallbackCopy(t);
+}
+function fallbackCopy(t){
+  var ta = document.createElement('textarea');
+  ta.value = t;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); toast('已复制'); } catch (e) { toast('复制失败'); }
+  document.body.removeChild(ta);
+}
+
+function fmtTime(iso){
+  if (!iso) return '';
+  var d = new Date(iso);
+  if (S.cfg && S.cfg.mailTime === 'china') {
+    var c = new Date(d.getTime() + 8 * 3600 * 1000);
+    return c.toISOString().slice(0, 10) + ' ' + c.toISOString().slice(11, 16);
+  }
+  return iso.slice(0, 10) + ' ' + iso.slice(11, 16) + ' (UTC)';
+}
+
+function openMask(id){ $(id).style.display = 'flex'; }
+function closeMask(id){ $(id).style.display = 'none'; }
+window.closeMask = closeMask;
+
+/* ---------- 通用确认弹窗（替代浏览器 confirm） ---------- */
+var _confirmResolve = null;
+function askConfirm(opts){
+  if (typeof opts === 'string') opts = { text: opts };
+  $('confirm-title').textContent = opts.title || '确认操作';
+  $('confirm-text').innerHTML = opts.html || esc(opts.text || '');
+  $('confirm-ok').textContent = opts.okText || '确定';
+  openMask('mask-confirm');
+  return new Promise(function(resolve){ _confirmResolve = resolve; });
+}
+function closeConfirm(v){
+  closeMask('mask-confirm');
+  if (_confirmResolve) { _confirmResolve(!!v); _confirmResolve = null; }
+}
+window.closeConfirm = closeConfirm;
+
+/* ---------- 登录 ---------- */
+function hideBoot(){ var b = $('boot'); if (b) b.style.display = 'none'; }
+function showLogin(){ hideBoot(); $('login').style.display = 'flex'; $('app').classList.add('hidden'); loadCaptcha(); }
+function showApp(){ hideBoot(); $('login').style.display = 'none'; $('app').classList.remove('hidden'); }
+
+var PAGES = ['dashboard', 'mailboxes', 'emails', 'domains', 'settings'];
+function initialPage(){
+  var h = (location.hash || '').replace(/^#/, '');
+  return PAGES.indexOf(h) >= 0 ? h : 'dashboard';
+}
+
+/* 拉取图片验证码（登录框用）；开关关闭时返回 {enabled:false} 并隐藏验证码栏 */
+async function loadCaptcha(){
+  try {
+    var r = await api('/api/captcha');
+    if (!r || !r.enabled) { S.captchaEnabled = false; $('captcha-row').style.display = 'none'; return; }
+    S.captchaEnabled = true;
+    S.captchaToken = r.token;
+    $('captcha-row').style.display = 'flex';
+    $('captcha-img').src = r.image;
+    $('login-captcha').value = '';
+  } catch (e) {}
+}
+
+async function doLogin(){
+  var body = { username: $('login-user').value.trim(), password: $('login-pass').value };
+  if (S.captchaEnabled) { body.captcha = $('login-captcha').value.trim(); body.captchaToken = S.captchaToken; }
+  try {
+    var res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' });
+    var j = await res.json().catch(function(){ return {}; });
+    if (!res.ok || j.error) {
+      toast(j.error || '登录失败');
+      if (S.captchaEnabled) loadCaptcha(); // 验证码一次性，失败后刷新
+      return;
+    }
+    S.cfg = { mailTime: 'original' };
+    $('login-captcha').value = '';
+    showApp();
+    switchPage(initialPage());
+    toast('登录成功');
+  } catch (e) {
+    toast('网络错误，请重试');
+    if (S.captchaEnabled) loadCaptcha();
+  }
+}
+
+/* ---------- 导航 ---------- */
+function switchPage(page){
+  if (PAGES.indexOf(page) < 0) page = 'dashboard';
+  S.page = page;
+  var items = document.querySelectorAll('.nav-item');
+  for (var i = 0; i < items.length; i++) {
+    items[i].classList.toggle('active', items[i].getAttribute('data-page') === page);
+  }
+  for (var j = 0; j < PAGES.length; j++) {
+    $('page-' + PAGES[j]).classList.toggle('hidden', PAGES[j] !== page);
+  }
+  if (page === 'dashboard') loadDashboard();
+  if (page === 'mailboxes') loadMailboxes();
+  if (page === 'emails') loadEmails();
+  if (page === 'domains') loadDomains();
+  if (page === 'settings') loadSettings();
+  // 记住当前页：刷新/直链不再跳回仪表盘
+  if (history && history.replaceState) history.replaceState(null, '', '#' + page);
+}
+
+/* ---------- 仪表盘 ---------- */
+async function loadDashboard(){
+  try {
+    var d = await api('/api/dashboard');
+    $('stat-total').textContent = d.total;
+    $('stat-mb').textContent = d.mailboxes;
+    $('stat-today').textContent = d.today;
+    $('stat-dom').textContent = d.domains;
+    $('stat-yesterday').textContent = '昨日 ' + d.yesterday + ' 封';
+    $('week-count').textContent = d.week + ' 封';
+    $('avg-count').textContent = (Math.round(d.week / 7 * 10) / 10) + ' 封';
+    var max = 1;
+    for (var i = 0; i < d.daily.length; i++) max = Math.max(max, d.daily[i].count);
+    var bars = '';
+    for (var k = 0; k < d.daily.length; k++) {
+      var h = Math.max(3, Math.round(d.daily[k].count / max * 110));
+      bars += '<div class="bar-item"><div class="bar-val">' + d.daily[k].count + '</div><div class="bar" style="height:' + h + 'px"></div><div class="bar-label">' + esc(d.daily[k].label) + '</div></div>';
+    }
+    $('daily-bars').innerHTML = bars;
+    var acts = '';
+    if (!d.recent.length) acts = '<div class="empty">暂无活动</div>';
+    for (var a = 0; a < d.recent.length; a++) {
+      acts += '<div class="act-item"><div class="act-dot"></div><div style="flex:1">' + esc(d.recent[a].detail) + '</div><div class="t">' + fmtTime(d.recent[a].created_at) + '</div></div>';
+    }
+    $('recent-activity').innerHTML = acts;
+  } catch (e) {}
+}
+
+/* ---------- 全部邮箱 ---------- */
+async function loadMailboxes(){
+  try {
+    var d = await api('/api/mailboxes?q=' + encodeURIComponent(S.mbQuery) + '&status=' + S.mbStatus);
+    var items = d.items || [];
+    $('mb-total').textContent = items.length;
+    for (var xi = 0; xi < items.length; xi++) S.mbIndex[items[xi].id] = items[xi]; // 记录以备导出
+    items.sort(function(a, b){
+      var k = S.mbSortKey, va = a[k], vb = b[k];
+      if (k === 'cnt') { va = Number(va); vb = Number(vb); }
+      else { va = String(va); vb = String(vb); }
+      if (va < vb) return S.mbSortDir === 'asc' ? -1 : 1;
+      if (va > vb) return S.mbSortDir === 'asc' ? 1 : -1;
+      return 0;
+    });
+    var size = S.mbSize || PAGE_SIZE;
+    var pages = Math.max(1, Math.ceil(items.length / size));
+    if (S.mbPage > pages) S.mbPage = pages;
+    renderMailboxes(items.slice((S.mbPage - 1) * size, S.mbPage * size));
+    renderPager($('mb-pagination'), S.mbPage, pages, items.length, size, function(p){ S.mbPage = p; loadMailboxes(); }, function(sz){ S.mbSize = sz; S.mbPage = 1; loadMailboxes(); });
+  } catch (e) {}
+}
+
+function renderMailboxes(items){
+  var html = '';
+  if (!items.length) html = '<tr><td colspan="6"><div class="empty">暂无邮箱</div></td></tr>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var checked = S.mbSel[it.id] ? ' checked' : '';
+    html += '<tr>' +
+      '<td><input type="checkbox" class="checkbox mb-check" data-id="' + it.id + '"' + checked + '></td>' +
+      '<td>' + esc(it.address) + '</td>' +
+      '<td>' + (it.query_code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(it.query_code) + '" target="_blank" title="点击打开公开查询页">' + esc(it.query_code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
+      '<td>' + it.cnt + '</td>' +
+      '<td><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td><div class="row-actions"><button class="link-btn mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '">编辑</button></div></td>' +
+      '</tr>';
+  }
+  $('mb-tbody').innerHTML = html;
+
+  var checks = document.querySelectorAll('.mb-check');
+  for (var c = 0; c < checks.length; c++) {
+    checks[c].addEventListener('change', function(){
+      var id = Number(this.getAttribute('data-id'));
+      if (this.checked) S.mbSel[id] = true; else delete S.mbSel[id];
+    });
+  }
+  var switches = document.querySelectorAll('#mb-tbody .switch');
+  for (var s = 0; s < switches.length; s++) {
+    switches[s].addEventListener('click', async function(){
+      if (this.classList.contains('busy')) return;
+      var el = this;
+      var id = Number(el.getAttribute('data-id'));
+      var st = el.getAttribute('data-status') === '1' ? 0 : 1;
+      // 乐观更新：先翻开关（体感即时），失败再回滚
+      el.setAttribute('data-status', String(st));
+      el.classList.toggle('on', st === 1);
+      el.classList.add('busy');
+      try {
+        await api('/api/mailboxes/' + id, { method: 'PUT', body: { status: st } });
+      } catch (e) {
+        el.setAttribute('data-status', st ? '0' : '1');
+        el.classList.toggle('on', st !== 1);
+      }
+      el.classList.remove('busy');
+      loadMailboxes();
+    });
+  }
+  var cps = document.querySelectorAll('.cp-code');
+  for (var c2 = 0; c2 < cps.length; c2++) {
+    cps[c2].addEventListener('click', function(){
+      var addr = this.getAttribute('data-address');
+      var code = this.getAttribute('data-code');
+      copyText(addr + '---' + location.origin + '/' + code);
+    });
+  }
+  var edits = document.querySelectorAll('.mb-edit');
+  for (var e2 = 0; e2 < edits.length; e2++) {
+    edits[e2].addEventListener('click', function(){
+      S.editingMbId = Number(this.getAttribute('data-id'));
+      $('mb-modal-title').textContent = '编辑邮箱';
+      $('mb-mode-row').style.display = 'none';
+      setMbMode('single');
+      $('mb-modal-address').value = this.getAttribute('data-address');
+      $('mb-modal-code').value = this.getAttribute('data-code') || '';
+      $('mb-modal-status').checked = this.getAttribute('data-status') === '1';
+      openMask('mask-mb');
+    });
+  }
+}
+
+function setMbMode(mode){
+  $('mb-single-wrap').style.display = mode === 'single' ? '' : 'none';
+  $('mb-batch-wrap').style.display = mode === 'batch' ? '' : 'none';
+}
+
+function openMbAdd(){
+  S.editingMbId = 0;
+  $('mb-modal-title').textContent = '添加邮箱';
+  $('mb-mode-row').style.display = '';
+  var radios = document.querySelectorAll('input[name="mb-mode"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === 'single');
+  setMbMode('single');
+  $('mb-modal-address').value = '';
+  $('mb-modal-code').value = '';
+  $('mb-batch-text').value = '';
+  $('mb-batch-file-name').textContent = '';
+  $('mb-batch-result').innerHTML = '';
+  $('mb-modal-status').checked = true;
+  openMask('mask-mb');
+}
+
+// 解析批量文本：每行 邮箱名---查询码 或 邮箱名<Tab>查询码，只填邮箱名则自动生码
+function parseBatchLines(text){
+  var lines = String(text || '').split(/\r?\n/);
+  var items = [];
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (!line) continue;
+    var addr = line, code = '';
+    var ti = line.indexOf('\t');
+    if (ti >= 0) {
+      addr = line.slice(0, ti).trim();
+      code = line.slice(ti + 1).trim();
+    } else {
+      var parts = line.split('---');
+      if (parts.length > 1) {
+        addr = parts[0].trim();
+        code = parts.slice(1).join('---').trim();
+      }
+    }
+    items.push({ address: addr, query_code: code, line: line });
+  }
+  return items;
+}
+
+async function saveBatchMailboxes(){
+  var items = parseBatchLines($('mb-batch-text').value);
+  if (!items.length) { toast('请先输入或导入要添加的邮箱'); return; }
+  var status = $('mb-modal-status').checked ? 1 : 0;
+  $('mb-modal-save').disabled = true;
+  try {
+    var r = await api('/api/mailboxes', { method: 'POST', body: { items: items, status: status } });
+    var html = '<div class="hint">成功 ' + r.added + ' 个' + (r.skipped ? '，已存在跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 行</div>';
+    var fails = (r.results || []).filter(function(x){ return !x.ok && !x.skipped; });
+    for (var i = 0; i < fails.length && i < 10; i++) {
+      html += '<div class="hint" style="color:#cf1322">✕ ' + esc(fails[i].line) + '：' + esc(fails[i].error) + '</div>';
+    }
+    if (fails.length > 10) html += '<div class="hint" style="color:#cf1322">…另有 ' + (fails.length - 10) + ' 条失败</div>';
+    $('mb-batch-result').innerHTML = html;
+    toast('批量添加完成：成功 ' + r.added + ' 个');
+    loadMailboxes();
+  } catch (e) {
+  } finally {
+    $('mb-modal-save').disabled = false;
+  }
+}
+
+async function saveMailbox(){
+  var modeEl = document.querySelector('input[name="mb-mode"]:checked');
+  if (!S.editingMbId && modeEl && modeEl.value === 'batch') { return saveBatchMailboxes(); }
+  var address = $('mb-modal-address').value.trim();
+  var status = $('mb-modal-status').checked ? 1 : 0;
+  var code = $('mb-modal-code').value.trim();
+  try {
+    if (S.editingMbId) {
+      await api('/api/mailboxes/' + S.editingMbId, { method: 'PUT', body: { address: address, status: status, query_code: code } });
+    } else {
+      await api('/api/mailboxes', { method: 'POST', body: { address: address, status: status, query_code: code } });
+    }
+    closeMask('mask-mb');
+    toast('保存成功');
+    loadMailboxes();
+  } catch (e) {}
+}
+
+async function deleteMailboxes(){
+  var ids = Object.keys(S.mbSel).map(Number);
+  if (!ids.length) { toast('请先勾选要删除的邮箱'); return; }
+  if (!(await askConfirm({ text: '确定删除选中的 ' + ids.length + ' 个邮箱？', okText: '删除' }))) return;
+  try {
+    await api('/api/mailboxes', { method: 'DELETE', body: { ids: ids } });
+    S.mbSel = {};
+    toast('删除成功');
+    loadMailboxes();
+  } catch (e) {}
+}
+
+/* ---------- 批量导出邮箱（邮箱---https://域名/查询码） ---------- */
+function downloadText(filename, text){
+  var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+}
+
+function exportMailboxes(){
+  var ids = Object.keys(S.mbSel).map(Number);
+  if (!ids.length) { toast('请先勾选要导出的邮箱'); return; }
+  var lines = [], noCode = 0;
+  for (var i = 0; i < ids.length; i++) {
+    var it = S.mbIndex[ids[i]];
+    if (!it) continue;
+    if (!it.query_code) { noCode++; continue; }
+    lines.push(it.address + '---' + location.origin + '/' + it.query_code);
+  }
+  if (!lines.length) { toast('选中的邮箱缺少查询码，无法按该格式导出'); return; }
+  var t = new Date();
+  var pad = function(n){ return (n < 10 ? '0' : '') + n; };
+  var name = '邮箱导出_' + t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + '_' + pad(t.getHours()) + pad(t.getMinutes()) + pad(t.getSeconds()) + '.txt';
+  downloadText(name, lines.join('\n'));
+  toast('已导出 ' + lines.length + ' 个邮箱' + (noCode ? '（跳过 ' + noCode + ' 个无查询码）' : ''));
+}
+
+/* ---------- 随机生成邮箱 ---------- */
+function mbrRenderDomains(){
+  var items = S.dmItems || [];
+  var html = '';
+  if (!items.length) html = '<div class="hint" style="margin:4px 0">暂无域名，请先在「域名管理」中添加</div>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var tip = it.status ? '' : ' <span style="color:#c9cdd4">（已停用）</span>';
+    html += '<label class="mbr-dom-item"><input type="checkbox" class="checkbox mbr-dom" value="' + esc(it.domain) + '"' + (it.status ? ' checked' : '') + '> ' + esc(it.domain) + tip + '</label>';
+  }
+  $('mbr-dom-list').innerHTML = html;
+}
+
+function mbrSetDomains(checked){
+  var cbs = document.querySelectorAll('.mbr-dom');
+  for (var i = 0; i < cbs.length; i++) cbs[i].checked = checked;
+}
+
+function updateMbrDomMode(){
+  var el = $('mbr-dom-mode');
+  if (!el) return;
+  el.classList.toggle('on', S.mbrDomMode === 'random');
+  $('mbr-dom-mode-text').textContent = S.mbrDomMode === 'random' ? '随机分配' : '均匀轮流';
+}
+
+async function openMbRandom(){
+  S.mbrDomMode = 'round';
+  updateMbrDomMode();
+  $('mbr-count').value = 10;
+  $('mbr-len-min').value = 10;
+  $('mbr-len-max').value = '';
+  var typeRadios = document.querySelectorAll('input[name="mbr-type"]');
+  for (var ti = 0; ti < typeRadios.length; ti++) typeRadios[ti].checked = (typeRadios[ti].value === 'mixed');
+  $('mbr-code-prefix').value = '';
+  $('mbr-status').checked = true;
+  $('mbr-result').innerHTML = '';
+  try {
+    var d = await api('/api/domains');
+    S.dmItems = d.items || [];
+  } catch (e) {}
+  mbrRenderDomains();
+  openMask('mask-mbr');
+}
+
+async function saveMbRandom(){
+  var doms = [];
+  var cbs = document.querySelectorAll('.mbr-dom');
+  for (var i = 0; i < cbs.length; i++) if (cbs[i].checked) doms.push(cbs[i].value);
+  if (!doms.length) { toast('请至少勾选一个域名'); return; }
+  var count = parseInt($('mbr-count').value, 10) || 0;
+  if (count < 1 || count > 500) { toast('生成数量需在 1-500 之间'); return; }
+  var lenMin = parseInt($('mbr-len-min').value, 10) || 0;
+  if (lenMin < 1 || lenMin > 64) { toast('邮箱前缀最短位数需在 1-64 之间'); return; }
+  var lenMaxRaw = $('mbr-len-max').value.trim();
+  var lenMax = lenMaxRaw === '' ? lenMin : (parseInt(lenMaxRaw, 10) || 0);
+  if (lenMax < lenMin) { toast('邮箱前缀最长位数不能小于最短位数'); return; }
+  if (lenMax > 64) { toast('邮箱前缀最长位数需在 1-64 之间'); return; }
+  var typeEl = document.querySelector('input[name="mbr-type"]:checked');
+  var prefixType = typeEl ? typeEl.value : 'mixed';
+  var codePrefix = $('mbr-code-prefix').value.trim();
+  if (codePrefix && !/^[A-Za-z0-9_-]{1,20}$/.test(codePrefix)) { toast('查询码前缀只能是字母/数字/_/-，最长 20 位'); return; }
+  var status = $('mbr-status').checked ? 1 : 0;
+  $('mbr-save').disabled = true;
+  try {
+    var r = await api('/api/mailboxes/random-generate', { method: 'POST', body: {
+      domains: doms, count: count, prefixLenMin: lenMin, prefixLenMax: lenMax, prefixType: prefixType, domainMode: S.mbrDomMode, codePrefix: codePrefix, status: status
+    }});
+    var html = '<div class="hint">成功生成 ' + r.added + ' 个' + (r.skipped ? '，跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 个</div>';
+    var fails = (r.results || []).filter(function(x){ return !x.ok; });
+    for (var i = 0; i < fails.length && i < 10; i++) {
+      html += '<div class="hint" style="color:#cf1322">✕ ' + esc(fails[i].address) + '：' + esc(fails[i].error) + '</div>';
+    }
+    if (fails.length > 10) html += '<div class="hint" style="color:#cf1322">…另有 ' + (fails.length - 10) + ' 条跳过</div>';
+    $('mbr-result').innerHTML = html;
+    toast('随机生成完成：成功 ' + r.added + ' 个');
+    loadMailboxes();
+  } catch (e) {
+  } finally {
+    $('mbr-save').disabled = false;
+  }
+}
+
+/* ---------- 全部邮件 ---------- */
+async function loadEmails(){
+  try {
+    var size = S.emSize || PAGE_SIZE;
+    var d = await api('/api/emails?q=' + encodeURIComponent(S.emQuery) + '&page=' + S.emPage +
+      '&pageSize=' + size + '&sort=' + encodeURIComponent(S.emSortKey) + '&order=' + encodeURIComponent(S.emSortDir));
+    S.emTotal = d.total;
+    $('em-total').textContent = d.total;
+    renderPager($('em-pagination'), d.page, Math.max(1, Math.ceil(d.total / d.pageSize)), d.total, d.pageSize, function(p){ S.emPage = p; loadEmails(); }, function(sz){ S.emSize = sz; S.emPage = 1; loadEmails(); });
+    renderEmails(d.items || []);
+  } catch (e) {}
+}
+
+function renderEmails(items){
+  var html = '';
+  if (!items.length) html = '<tr><td colspan="4"><div class="empty">暂无邮件</div></td></tr>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var name = it.from_name || it.from_addr || '未知';
+    var initial = esc(String(name).trim().charAt(0).toUpperCase() || '?');
+    var checked = S.emSel[it.id] ? ' checked' : '';
+    var toHtml = it.query_code
+      ? '<a class="mail-to" href="/' + esc(it.query_code) + '" target="_blank" title="打开公开查询页 /' + esc(it.query_code) + '">To: ' + esc(it.to_addr) + '</a>'
+      : '<span class="mail-to">To: ' + esc(it.to_addr) + '</span>';
+    html += '<tr class="mail-row" data-id="' + it.id + '">' +
+      '<td style="width:44px"><input type="checkbox" class="checkbox em-check" data-id="' + it.id + '"' + checked + '></td>' +
+      '<td><div class="mail-cell">' +
+        '<div class="avatar">' + initial + '</div>' +
+        '<div class="mail-main">' +
+          '<div class="mail-from"><span class="mail-name">' + esc(name) + '</span>' + toHtml + '</div>' +
+          '<div class="mail-subject">' + esc(it.subject || '(无主题)') + '</div>' +
+          '<div class="mail-meta">' + esc(it.preview || '') + '</div>' +
+        '</div>' +
+      '</div></td>' +
+      '<td class="mail-time">' + fmtTime(it.received_at) + '</td>' +
+      '<td><div class="row-actions"><button class="btn btn-danger btn-sm em-del" data-id="' + it.id + '" title="删除这封邮件">删除</button></div></td>' +
+      '</tr>';
+  }
+  $('em-tbody').innerHTML = html;
+
+  var checks = document.querySelectorAll('.em-check');
+  for (var c = 0; c < checks.length; c++) {
+    checks[c].addEventListener('change', function(ev){
+      ev.stopPropagation();
+      var id = Number(this.getAttribute('data-id'));
+      if (this.checked) S.emSel[id] = true; else delete S.emSel[id];
+    });
+    checks[c].addEventListener('click', function(ev){ ev.stopPropagation(); });
+  }
+  var dels = document.querySelectorAll('.em-del');
+  for (var d2 = 0; d2 < dels.length; d2++) {
+    dels[d2].addEventListener('click', function(ev){
+      ev.stopPropagation();
+      deleteEmails([Number(this.getAttribute('data-id'))]);
+    });
+  }
+  var rows = document.querySelectorAll('#em-tbody .mail-row');
+  for (var r = 0; r < rows.length; r++) {
+    rows[r].addEventListener('click', function(){
+      viewMail(Number(this.getAttribute('data-id')));
+    });
+  }
+  var rowLinks = document.querySelectorAll('#em-tbody .mail-row a');
+  for (var rl = 0; rl < rowLinks.length; rl++) {
+    rowLinks[rl].addEventListener('click', function(ev){ ev.stopPropagation(); });
+  }
+  var rowBtns = document.querySelectorAll('#em-tbody .mail-row button');
+  for (var rb = 0; rb < rowBtns.length; rb++) {
+    rowBtns[rb].addEventListener('click', function(ev){ ev.stopPropagation(); });
+  }
+}
+
+async function viewMail(id){
+  try {
+    var m = await api('/api/emails/' + id);
+    S.viewMail = m;
+    S.viewRawMode = false;
+    openMask('mask-view');
+    renderMailView();
+  } catch (e) {}
+}
+
+function renderMailView(){
+  var m = S.viewMail || {};
+  $('view-title').textContent = m.subject || '(无主题)';
+  $('view-meta').textContent = '发件人：' + (m.from_name ? m.from_name + ' <' + m.from_addr + '>' : m.from_addr) + '　收件人：' + m.to_addr + '　时间：' + fmtTime(m.received_at);
+  var pre = 'width:100%;white-space:pre-wrap;word-break:break-all;font-size:12px;padding:10px;color:#1f2329';
+  var body;
+  if (S.viewRawMode) {
+    body = '<pre style="' + pre + '">' + esc(m.raw_src || '(无原邮件数据)') + '</pre>';
+  } else {
+    body = m.body_html || (m.body_text ? '<pre style="' + pre + '">' + esc(m.body_text) + '</pre>' : '');
+    if (!body) body = '<pre style="' + pre + '">' + esc(m.raw_src || '(正文为空)') + '</pre>';
+  }
+  // 每次重建 iframe：隐藏弹窗里的旧 iframe 二次写入 srcdoc 会渲染空白
+  var old = $('view-frame');
+  var f = document.createElement('iframe');
+  f.id = 'view-frame';
+  f.setAttribute('sandbox', '');
+  f.setAttribute('style', 'width:100%;height:420px;border:1px solid #eef0f3;border-radius:8px;background:#fff');
+  old.parentNode.replaceChild(f, old);
+  f.srcdoc = body;
+  $('view-raw-toggle').textContent = S.viewRawMode ? '看正文' : '原邮件';
+}
+
+async function deleteEmails(ids){
+  if (!Array.isArray(ids) || !ids.length) ids = Object.keys(S.emSel).map(Number);
+  if (!ids.length) { toast('请先勾选要删除的邮件'); return; }
+  if (!(await askConfirm({ text: '确定删除选中的 ' + ids.length + ' 封邮件？', okText: '删除' }))) return;
+  try {
+    await api('/api/emails', { method: 'DELETE', body: { ids: ids } });
+    for (var i = 0; i < ids.length; i++) delete S.emSel[ids[i]];
+    toast('删除成功');
+    loadEmails();
+  } catch (e) {}
+}
+
+async function runPurge(){
+  var payload = {
+    fromName: $('purge-from-name').value.trim(),
+    subject: $('purge-subject').value.trim(),
+    fromEmail: $('purge-from-email').value.trim(),
+    toEmail: $('purge-to-email').value.trim(),
+    dateFrom: $('purge-date-from').value,
+    dateTo: $('purge-date-to').value,
+    match: $('purge-match').value
+  };
+  if (!payload.fromName && !payload.subject && !payload.fromEmail && !payload.toEmail && !payload.dateFrom && !payload.dateTo) {
+    toast('请至少填写一个清除条件');
+    return;
+  }
+  if (!(await askConfirm({ title: '邮件清除', text: '清除后不可恢复，确定继续？', okText: '继续清除' }))) return;
+  try {
+    var r = await api('/api/emails/purge', { method: 'POST', body: payload });
+    closeMask('mask-purge');
+    toast('已清除 ' + (r.count || 0) + ' 封邮件');
+    S.emSel = {};
+    loadEmails();
+  } catch (e) {}
+}
+
+/* ---------- 域名管理 ---------- */
+async function loadDomains(){
+  try {
+    var d = await api('/api/domains');
+    S.dmItems = d.items || [];
+    S.cfConfigured = !!(d.cf && d.cf.configured);
+    S.cfToken = (d.cf && d.cf.token) || '';
+    S.cfMasked = (d.cf && d.cf.masked) || '';
+    S.cfAccount = (d.cf && d.cf.account_id) || '';
+    S.cfWorker = (d.cf && d.cf.worker_name) || 'meamil';
+    renderDomainTable();
+  } catch (e) {}
+}
+
+function dmVisibleItems(){
+  var q = S.dmQuery.toLowerCase();
+  var list = [];
+  for (var i = 0; i < S.dmItems.length; i++) {
+    var it = S.dmItems[i];
+    if (q && (it.domain + ' ' + it.nameservers.join(' ')).toLowerCase().indexOf(q) < 0) continue;
+    if (S.dmFilter === 'active' && !it.active) continue;
+    if (S.dmFilter === 'inactive' && it.active) continue;
+    if (S.dmFilter === 'enabled' && !it.status) continue;
+    if (S.dmFilter === 'disabled' && it.status) continue;
+    list.push(it);
+  }
+  list.sort(function(a, b){
+    var k = S.dmSortKey, va = a[k], vb = b[k];
+    if (k === 'active') { va = Number(va); vb = Number(vb); }
+    else { va = String(va); vb = String(vb); }
+    if (va < vb) return S.dmSortDir === 'asc' ? -1 : 1;
+    if (va > vb) return S.dmSortDir === 'asc' ? 1 : -1;
+    return 0;
+  });
+  return list;
+}
+
+function findDm(id){
+  for (var i = 0; i < S.dmItems.length; i++) if (S.dmItems[i].id === id) return S.dmItems[i];
+  return null;
+}
+
+function renderDomainTable(){
+  var list = dmVisibleItems();
+  var size = S.dmSize || PAGE_SIZE;
+  var pages = Math.max(1, Math.ceil(list.length / size));
+  if (S.dmPage > pages) S.dmPage = pages;
+  var items = list.slice((S.dmPage - 1) * size, S.dmPage * size);
+  renderPager($('dm-pagination'), S.dmPage, pages, list.length, size, function(p){ S.dmPage = p; renderDomainTable(); }, function(sz){ S.dmSize = sz; S.dmPage = 1; renderDomainTable(); });
+  var html = '';
+  if (!items.length) html = '<tr><td colspan="7"><div class="empty">暂无域名</div></td></tr>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var ns = it.nameservers.length
+      ? '<div class="ns-lines">' + it.nameservers.map(esc).join('<br>') + '</div>'
+      : '<span style="color:#c9cdd4">—</span>';
+    var tag = it.active ? '<span class="tag tag-ok">活动</span>' : '<span class="tag tag-off">未活动</span>';
+    var dis = it.active ? '' : ' disabled';
+    var tip = it.active ? '' : ' title="域名活动（解析托管到 Cloudflare）后才能开启"';
+    html += '<tr>' +
+      '<td><input type="checkbox" class="checkbox dm-check" data-id="' + it.id + '"' + (S.dmSel[it.id] ? ' checked' : '') + '></td>' +
+      '<td style="font-weight:600">' + esc(it.domain) + '</td>' +
+      '<td>' + ns + '</td>' +
+      '<td>' + tag + '</td>' +
+      '<td><div class="switch' + (it.status ? ' on' : '') + dis + '" data-act="status" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
+      '<td><div class="switch' + (it.route_status ? ' on' : '') + dis + '" data-act="route" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
+      '<td><div class="row-actions"><button class="btn btn-danger btn-sm dm-del" data-id="' + it.id + '" data-domain="' + esc(it.domain) + '">删除</button></div></td>' +
+      '</tr>';
+  }
+  $('dm-tbody').innerHTML = html;
+
+  var checks = document.querySelectorAll('.dm-check');
+  for (var c = 0; c < checks.length; c++) {
+    checks[c].addEventListener('change', function(){
+      var id = Number(this.getAttribute('data-id'));
+      if (this.checked) S.dmSel[id] = true; else delete S.dmSel[id];
+    });
+  }
+  var switches = document.querySelectorAll('#dm-tbody .switch');
+  for (var s = 0; s < switches.length; s++) {
+    switches[s].addEventListener('click', async function(){
+      if (this.classList.contains('disabled')) { toast('域名活动后才能开启'); return; }
+      if (this.classList.contains('busy')) return;
+      var el = this;
+      var id = Number(el.getAttribute('data-id'));
+      var act = el.getAttribute('data-act');
+      var it = findDm(id);
+      if (!it) return;
+      var target = act === 'status' ? (it.status ? 0 : 1) : (it.route_status ? 0 : 1);
+      var body = {};
+      if (act === 'status') body.status = target;
+      else body.route_status = target;
+      // 乐观更新：先翻开关（体感即时）；路由开关后台要调 Cloudflare API，busy 防连点
+      el.classList.toggle('on', target === 1);
+      el.classList.add('busy');
+      try {
+        await api('/api/domains/' + id, { method: 'PUT', body: body });
+      } catch (e) {
+        el.classList.toggle('on', target !== 1);
+      }
+      el.classList.remove('busy');
+      loadDomains();
+    });
+  }
+  var dels = document.querySelectorAll('.dm-del');
+  for (var e2 = 0; e2 < dels.length; e2++) {
+    dels[e2].addEventListener('click', async function(){
+      var id = Number(this.getAttribute('data-id'));
+      var domain = this.getAttribute('data-domain');
+      if (!(await askConfirm({ text: '确定删除域名 ' + domain + ' ？（仅从列表移除，不会删除 Cloudflare 上的 Zone）', okText: '删除' }))) return;
+      try {
+        await api('/api/domains', { method: 'DELETE', body: { ids: [id] } });
+        toast('已删除');
+        loadDomains();
+      } catch (e) {}
+    });
+  }
+}
+
+function openDmAdd(){
+  $('dm-domains').value = '';
+  $('dm-add-results').innerHTML = '';
+  $('dm-add-hint').innerHTML = S.cfConfigured
+    ? '已配置 CF API Token：添加时自动创建 Cloudflare 免费计划并获取名称服务器。'
+    : '未配置 CF API Token：域名将仅在本地记录；配置 Token 后点「刷新」可从 Cloudflare 同步。';
+  openMask('mask-dm-add');
+}
+
+async function dmAddSave(){
+  var raw = $('dm-domains').value.split(/[\s,;，；]+/);
+  var list = [];
+  for (var i = 0; i < raw.length; i++) {
+    var v = raw[i].trim();
+    if (v) list.push(v);
+  }
+  if (!list.length) { toast('请输入域名'); return; }
+  try {
+    var r = await api('/api/domains', { method: 'POST', body: { domains: list } });
+    var ok = 0, fail = 0, lines = '';
+    for (var k = 0; k < r.results.length; k++) {
+      var it = r.results[k];
+      if (it.ok) {
+        ok++;
+        lines += '<div class="domain-item"><span>✅ ' + esc(it.domain) +
+          (it.nameservers && it.nameservers.length ? '　<span style="color:#86909c">' + esc(it.nameservers.join(' / ')) + '</span>' : '') +
+          (it.note ? '　<span style="color:#86909c">' + esc(it.note) + '</span>' : '') + '</span></div>';
+      } else {
+        fail++;
+        lines += '<div class="domain-item"><span>❌ ' + esc(it.domain) + '　<span style="color:#f53f3f">' + esc(it.error) + '</span></span></div>';
+      }
+    }
+    $('dm-add-results').innerHTML = lines;
+    toast('添加完成：成功 ' + ok + ' 个' + (fail ? '，失败 ' + fail + ' 个' : ''));
+    loadDomains();
+  } catch (e) {}
+}
+
+async function dmCfPurge(){
+  var ids = Object.keys(S.dmSel).map(Number);
+  if (!ids.length) { toast('请先勾选要清除的域名'); return; }
+  var doms = [];
+  for (var i = 0; i < ids.length; i++) {
+    var it = findDm(ids[i]);
+    if (it) doms.push(it.domain);
+  }
+  var listHtml = '<div style="max-height:180px;overflow:auto;margin-top:10px;padding:10px;background:#f7f8fa;border-radius:8px;font-family:monospace;font-size:12px;line-height:1.9">' + doms.map(esc).join('<br>') + '</div>';
+  var ok = await askConfirm({
+    title: '⚠ 清除 CF 域名（托管在CF的域名）',
+    html: '<div style="color:#e5484d;font-weight:600">将删除以下 ' + doms.length + ' 个域名在 Cloudflare 上的 Zone：</div>' +
+      '<div class="hint" style="margin-top:6px">包括其全部 DNS 记录、Email Routing 规则等，<b>删除后要重新托管</b>，并同时从域名列表移除。若提示无权限，请在 CF API Token 中添加 Zone:Delete 权限。</div>' + listHtml,
+    okText: '确定删除'
+  });
+  if (!ok) return;
+  try {
+    var r = await api('/api/domains/purge', { method: 'POST', body: { ids: ids } });
+    var fail = (r && r.results || []).filter(function(x){ return !x.ok; });
+    toast('已清除 ' + (r.removed || 0) + ' 个' + (fail.length ? '，失败 ' + fail.length + ' 个（' + fail[0].domain + '：' + fail[0].error + '）' : ''));
+    S.dmSel = {};
+    loadDomains();
+  } catch (e) {}
+}
+
+async function dmDelete(){
+  var ids = Object.keys(S.dmSel).map(Number);
+  if (!ids.length) { toast('请先勾选要删除的域名'); return; }
+  if (!(await askConfirm({ text: '确定删除选中的 ' + ids.length + ' 个域名？（仅从列表移除，不会删除 Cloudflare 上的 Zone）', okText: '删除' }))) return;
+  try {
+    await api('/api/domains', { method: 'DELETE', body: { ids: ids } });
+    S.dmSel = {};
+    toast('删除成功');
+    loadDomains();
+  } catch (e) {}
+}
+
+async function dmSync(){
+  try {
+    toast('正在从 Cloudflare 同步…（新托管的域名要等几分钟后再次刷新）');
+    var r = await api('/api/domains/sync', { method: 'POST', body: {} });
+    toast('已同步 ' + (r.updated || 0) + ' 个域名');
+    loadDomains();
+  } catch (e) {}
+}
+
+function cfIsAccountType(){ return S.cfType === 'account'; }
+function cfTokenInput(){ return cfIsAccountType() ? $('cf-token-account') : $('cf-token-user'); }
+
+/* 令牌类型：选中后展出对应的填写框（用户令牌 / 账户令牌） */
+function setCfType(type){
+  var acc = type === 'account';
+  S.cfType = acc ? 'account' : 'user';
+  $('cf-fields-user').style.display = acc ? 'none' : '';
+  $('cf-fields-account').style.display = acc ? '' : 'none';
+  var radios = document.querySelectorAll('input[name="cf-type"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === S.cfType);
+}
+
+function updateCfStatus(){
+  if (!S.cfMasked) { $('cf-status').textContent = '未配置 API Token'; return; }
+  var ty = /^cfat_/i.test(S.cfMasked) ? '账户令牌' : '用户令牌';
+  $('cf-status').textContent = '已配置' + ty + '：' + S.cfMasked + (S.cfAccount ? '　账户：' + S.cfAccount : '') + '（输入新 Token 保存即可覆盖）';
+}
+
+async function cfSave(){
+  var t = cfTokenInput().value.trim();
+  var aid = $('cf-account').value.trim();
+  var wn = $('cf-worker').value.trim() || 'meamil';
+  if (!t && !S.cfConfigured) { toast('请输入 API Token'); return; }
+  try {
+    var body = { cfWorkerName: wn };
+    // 账户 ID 留空就不提交，交给后端自动获取（与提示文案一致）
+    if (aid) body.cfAccountId = aid;
+    if (t) body.cfApiToken = t;
+    var r = await api('/api/settings', { method: 'POST', body: body });
+    // 保存后不回填的旧做法会“存完就看不到”；改为继续回显已存 Token
+    S.cfToken = t || S.cfToken || '';
+    $('cf-token-user').value = S.cfToken;
+    $('cf-token-account').value = S.cfToken;
+    S.cfConfigured = true;
+    S.cfMasked = r.masked || S.cfMasked || '已配置';
+    S.cfAccount = (r.account_id !== undefined ? r.account_id : aid);
+    S.cfWorker = r.worker_name || wn;
+    setCfType(/^cfat_/i.test(S.cfMasked) ? 'account' : 'user');
+    updateCfStatus();
+    toast('CF 设置已保存');
+  } catch (e) {}
+}
+
+async function cfClear(){
+  if (!(await askConfirm({ title: '清除 CF API Token', text: '确定清除 CF API Token？', okText: '清除' }))) return;
+  try {
+    await api('/api/settings', { method: 'POST', body: { cfApiToken: '' } });
+    S.cfConfigured = false;
+    S.cfMasked = '';
+    S.cfToken = '';
+    S.cfAccount = '';
+    $('cf-token-user').value = '';
+    $('cf-token-account').value = '';
+    $('cf-account').value = '';
+    updateCfStatus();
+    toast('已清除');
+  } catch (e) {}
+}
+
+async function cfTest(){
+  try {
+    var r = await api('/api/cf/test', { method: 'POST', body: { token: cfTokenInput().value.trim() } });
+    toast('连接成功' + (r.accounts && r.accounts.length ? '：' + r.accounts.join('、') : ''));
+  } catch (e) {}
+}
+
+/* ---------- 系统设置 ---------- */
+async function loadSettings(){
+  try {
+    var d = await api('/api/settings');
+    $('set-user').value = d.username || '';
+    $('set-pass').value = '';
+    var radios = document.querySelectorAll('input[name="mailtime"]');
+    for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === d.mailTime);
+    $('set-retention').value = d.retentionDays != null ? d.retentionDays : 30;
+    $('set-wildcard').checked = d.wildcard !== '0';
+    var captchaOn = d.captcha !== '0' && d.captcha !== 0;
+    $('set-captcha').classList.toggle('on', captchaOn);
+    updateCaptchaSwitch();
+    var pubPlainOn = d.pubPlain === '1';
+    $('set-pubplain').classList.toggle('on', pubPlainOn);
+    updatePubPlainSwitch();
+    $('set-pubcount').value = d.pubListCount != null && d.pubListCount !== '' ? d.pubListCount : 200;
+    var recvOn = d.recvApi && (d.recvApi.enabled === true || d.recvApi.enabled === '1');
+    $('set-recvapi').classList.toggle('on', !!recvOn);
+    updateRecvApiSwitch();
+    $('set-apikey').value = (d.recvApi && d.recvApi.key) || '';
+    S.cfConfigured = !!(d.cf && d.cf.configured);
+    S.cfToken = (d.cf && d.cf.token) || '';
+    S.cfMasked = (d.cf && d.cf.masked) || '';
+    S.cfAccount = (d.cf && d.cf.account_id) || '';
+    S.cfWorker = (d.cf && d.cf.worker_name) || 'meamil';
+    setCfType(/^cfat_/i.test(S.cfMasked) ? 'account' : 'user');
+  } catch (e) {}
+}
+
+async function saveAccount(){
+  var body = { username: $('set-user').value.trim() };
+  if ($('set-pass').value) body.password = $('set-pass').value;
+  try {
+    await api('/api/settings', { method: 'POST', body: body });
+    toast('账号设置已保存');
+    loadSettings();
+  } catch (e) {}
+}
+
+async function saveTime(){
+  var val = 'original';
+  var radios = document.querySelectorAll('input[name="mailtime"]');
+  for (var i = 0; i < radios.length; i++) if (radios[i].checked) val = radios[i].value;
+  try {
+    await api('/api/settings', { method: 'POST', body: { mailTime: val } });
+    S.cfg = { mailTime: val };
+    toast('时间设置已保存');
+  } catch (e) {}
+}
+
+async function saveRetention(){
+  var v = parseInt($('set-retention').value, 10);
+  if (isNaN(v) || v < 0) v = 0;
+  try {
+    await api('/api/settings', { method: 'POST', body: { retentionDays: v } });
+    toast(v ? ('已设置保留 ' + v + ' 天，旧邮件将在收信时自动清理') : '已设为永久保留');
+  } catch (e) {}
+}
+
+async function saveWildcard(){
+  try {
+    await api('/api/settings', { method: 'POST', body: { wildcard: $('set-wildcard').checked ? '1' : '0' } });
+    toast($('set-wildcard').checked ? '通配已开启：未登记地址来信自动建号' : '通配已关闭：仅全部邮箱中的邮箱可收信');
+  } catch (e) {}
+}
+
+function updateRecvApiSwitch(){
+  var on = $('set-recvapi').classList.contains('on');
+  $('set-recvapi-text').textContent = on ? '已开启' : '已关闭';
+  $('set-recvapi-text').style.color = on ? '#00a854' : '#86909c';
+}
+
+// 收码 API 开关：点击即时保存（乐观更新，失败回滚）；首次开启自动生成 key
+async function toggleRecvApi(){
+  var el = $('set-recvapi');
+  if (el.classList.contains('busy')) return;
+  var target = el.classList.contains('on') ? 0 : 1;
+  el.classList.toggle('on', target === 1);
+  updateRecvApiSwitch();
+  el.classList.add('busy');
+  try {
+    var r = await api('/api/settings', { method: 'POST', body: { recvApiEnabled: target ? '1' : '0' } });
+    if (r && r.recvApi) $('set-apikey').value = r.recvApi.key || '';
+    toast(target ? '收码 API 已开启，29 条收码路由生效' : '收码 API 已关闭，收码路由一律 401');
+  } catch (e) {
+    el.classList.toggle('on', target !== 1);
+    updateRecvApiSwitch();
+    toast('开关保存失败，请重试');
+  }
+  el.classList.remove('busy');
+}
+
+async function saveRecvApiKey(){
+  try {
+    var r = await api('/api/settings', { method: 'POST', body: { apiKey: $('set-apikey').value.trim() } });
+    if (r && r.recvApi) $('set-apikey').value = r.recvApi.key || '';
+    toast('收码 API key 已保存');
+  } catch (e) {}
+}
+
+function genRecvApiKey(){
+  var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  var bytes = new Uint8Array(48);
+  (window.crypto || window.msCrypto).getRandomValues(bytes);
+  var out = '';
+  for (var i = 0; i < bytes.length; i++) out += chars[bytes[i] % chars.length];
+  $('set-apikey').value = out;
+  toast('已生成随机 key（字母+数字），点击「保存收码 API 设置」生效');
+}
+
+function updateCaptchaSwitch(){
+  var on = $('set-captcha').classList.contains('on');
+  $('set-captcha-text').textContent = on ? '已开启' : '已关闭';
+  $('set-captcha-text').style.color = on ? '#00a854' : '#86909c';
+}
+
+// 登录验证码开关：点击即时保存（乐观更新，失败回滚）
+async function toggleCaptcha(){
+  var el = $('set-captcha');
+  if (el.classList.contains('busy')) return;
+  var target = el.classList.contains('on') ? 0 : 1;
+  el.classList.toggle('on', target === 1);
+  updateCaptchaSwitch();
+  el.classList.add('busy');
+  try {
+    await api('/api/settings', { method: 'POST', body: { captcha: target ? '1' : '0' } });
+    toast(target ? '登录验证码已开启' : '登录验证码已关闭');
+  } catch (e) {
+    el.classList.toggle('on', target !== 1);
+    updateCaptchaSwitch();
+  }
+  el.classList.remove('busy');
+}
+
+function updatePubPlainSwitch(){
+  var on = $('set-pubplain').classList.contains('on');
+  $('set-pubplain-text').textContent = on ? '已开启' : '已关闭';
+  $('set-pubplain-text').style.color = on ? '#00a854' : '#86909c';
+}
+
+// 公开查信页显示开关：纯文本「时间戳 | 正文」/ 富文本（默认）
+async function togglePubPlain(){
+  var el = $('set-pubplain');
+  if (el.classList.contains('busy')) return;
+  var target = el.classList.contains('on') ? 0 : 1;
+  el.classList.toggle('on', target === 1);
+  updatePubPlainSwitch();
+  el.classList.add('busy');
+  try {
+    await api('/api/settings', { method: 'POST', body: { pubPlain: target ? '1' : '0' } });
+    toast(target ? '公开查信页已切换为纯文本显示' : '公开查信页已恢复富文本显示');
+  } catch (e) {
+    el.classList.toggle('on', target !== 1);
+    updatePubPlainSwitch();
+  }
+  el.classList.remove('busy');
+}
+
+// 公开查信页显示封数：最多列出多少封历史邮件（1-1000，默认 200），点击「保存」按钮或回车生效
+async function savePubListCount(){
+  var v = parseInt($('set-pubcount').value, 10);
+  if (isNaN(v)) v = 200;
+  if (v < 1) v = 1;
+  if (v > 1000) v = 1000;
+  $('set-pubcount').value = v;
+  try {
+    await api('/api/settings', { method: 'POST', body: { pubListCount: v } });
+    toast('公开查信页显示封数已保存：最多显示 ' + v + ' 封');
+  } catch (e) {}
+}
+
+/* ---------- 事件绑定 ---------- */
+function bind(){
+  $('login-btn').addEventListener('click', doLogin);
+  $('login-pass').addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
+  $('login-captcha').addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
+  $('captcha-img').addEventListener('click', loadCaptcha);
+  $('captcha-refresh').addEventListener('click', loadCaptcha);
+
+  $('logout-btn').addEventListener('click', async function(){
+    try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
+    showLogin();
+  });
+
+  var items = document.querySelectorAll('.nav-item');
+  for (var i = 0; i < items.length; i++) {
+    items[i].addEventListener('click', function(){ switchPage(this.getAttribute('data-page')); });
+  }
+
+  /* 全部邮箱 */
+  $('mb-add').addEventListener('click', openMbAdd);
+  $('mb-random').addEventListener('click', openMbRandom);
+  $('mbr-save').addEventListener('click', saveMbRandom);
+  $('mbr-dom-all').addEventListener('click', function(){ mbrSetDomains(true); });
+  $('mbr-dom-none').addEventListener('click', function(){ mbrSetDomains(false); });
+  $('mbr-dom-mode').addEventListener('click', function(){
+    S.mbrDomMode = S.mbrDomMode === 'round' ? 'random' : 'round';
+    updateMbrDomMode();
+  });
+  $('mb-modal-save').addEventListener('click', saveMailbox);
+  $('mb-refresh').addEventListener('click', loadMailboxes);
+  $('mb-delete').addEventListener('click', deleteMailboxes);
+  $('mb-export').addEventListener('click', exportMailboxes);
+  $('mb-search').addEventListener('input', function(){ S.mbQuery = this.value; S.mbPage = 1; loadMailboxes(); });
+  $('mb-status').addEventListener('change', function(){ S.mbStatus = this.value; S.mbPage = 1; loadMailboxes(); });
+  $('mb-check-all').addEventListener('change', function(){
+    var checks = document.querySelectorAll('.mb-check');
+    for (var c = 0; c < checks.length; c++) {
+      checks[c].checked = this.checked;
+      var id = Number(checks[c].getAttribute('data-id'));
+      if (this.checked) S.mbSel[id] = true; else delete S.mbSel[id];
+    }
+  });
+  var sorts = document.querySelectorAll('#page-mailboxes th.sortable');
+  for (var s = 0; s < sorts.length; s++) {
+    sorts[s].addEventListener('click', function(){
+      var key = this.getAttribute('data-sort');
+      if (S.mbSortKey === key) S.mbSortDir = (S.mbSortDir === 'asc' ? 'desc' : 'asc');
+      else { S.mbSortKey = key; S.mbSortDir = 'asc'; }
+      var arrows = this.parentNode.querySelectorAll('.sort-arrow');
+      for (var a = 0; a < arrows.length; a++) { arrows[a].className = 'sort-arrow'; arrows[a].textContent = '⇅'; }
+      var arrow = this.querySelector('.sort-arrow');
+      arrow.className = 'sort-arrow ' + S.mbSortDir;
+      arrow.textContent = S.mbSortDir === 'asc' ? '↑' : '↓';
+      loadMailboxes();
+    });
+  }
+  var dmSorts = document.querySelectorAll('#page-domains th.sortable');
+  for (var ds = 0; ds < dmSorts.length; ds++) {
+    dmSorts[ds].addEventListener('click', function(){
+      var key = this.getAttribute('data-sort');
+      if (S.dmSortKey === key) S.dmSortDir = (S.dmSortDir === 'asc' ? 'desc' : 'asc');
+      else { S.dmSortKey = key; S.dmSortDir = 'asc'; }
+      var arrows = this.parentNode.querySelectorAll('.sort-arrow');
+      for (var a = 0; a < arrows.length; a++) { arrows[a].className = 'sort-arrow'; arrows[a].textContent = '⇅'; }
+      var arrow = this.querySelector('.sort-arrow');
+      arrow.className = 'sort-arrow ' + S.dmSortDir;
+      arrow.textContent = S.dmSortDir === 'asc' ? '↑' : '↓';
+      renderDomainTable();
+    });
+  }
+
+  /* 通用确认弹窗 */
+  $('confirm-ok').addEventListener('click', function(){ closeConfirm(true); });
+  $('confirm-cancel').addEventListener('click', function(){ closeConfirm(false); });
+
+  /* 域名管理 */
+  $('dm-add').addEventListener('click', openDmAdd);
+  $('dm-add-save').addEventListener('click', dmAddSave);
+  $('dm-refresh').addEventListener('click', dmSync);
+  $('dm-delete').addEventListener('click', dmDelete);
+  $('dm-cf-purge').addEventListener('click', dmCfPurge);
+  $('dm-search').addEventListener('input', function(){ S.dmQuery = this.value; S.dmPage = 1; renderDomainTable(); });
+  $('dm-filter').addEventListener('change', function(){ S.dmFilter = this.value; S.dmPage = 1; renderDomainTable(); });
+  $('dm-cf').addEventListener('click', function(){
+    $('cf-account').value = S.cfAccount || '';
+    $('cf-worker').value = S.cfWorker || 'meamil';
+    setCfType(/^cfat_/i.test(S.cfMasked || '') ? 'account' : 'user');
+    // 回显已存 Token（默认星号掩码，点眼睛看全）
+    $('cf-token-user').value = S.cfToken || '';
+    $('cf-token-account').value = S.cfToken || '';
+    updateCfStatus();
+    openMask('mask-cf');
+  });
+  $('cf-save').addEventListener('click', cfSave);
+  $('cf-clear').addEventListener('click', cfClear);
+  $('cf-test').addEventListener('click', cfTest);
+  var cfTypes = document.querySelectorAll('input[name="cf-type"]');
+  for (var ct = 0; ct < cfTypes.length; ct++) {
+    cfTypes[ct].addEventListener('change', function(){ setCfType(this.value); });
+  }
+  $('dm-check-all').addEventListener('change', function(){
+    var checks = document.querySelectorAll('.dm-check');
+    for (var c = 0; c < checks.length; c++) {
+      checks[c].checked = this.checked;
+      var id = Number(checks[c].getAttribute('data-id'));
+      if (this.checked) S.dmSel[id] = true; else delete S.dmSel[id];
+    }
+  });
+
+  /* 全部邮件 */
+  $('em-search').addEventListener('input', function(){ S.emQuery = this.value; S.emPage = 1; loadEmails(); });
+  $('em-refresh').addEventListener('click', loadEmails);
+  $('em-delete').addEventListener('click', function(){ deleteEmails(); });
+  $('em-check-all').addEventListener('change', function(){
+    var checks = document.querySelectorAll('.em-check');
+    for (var c = 0; c < checks.length; c++) {
+      checks[c].checked = this.checked;
+      var id = Number(checks[c].getAttribute('data-id'));
+      if (this.checked) S.emSel[id] = true; else delete S.emSel[id];
+    }
+  });
+  var emSorts = document.querySelectorAll('#page-emails th.sortable');
+  for (var es = 0; es < emSorts.length; es++) {
+    emSorts[es].addEventListener('click', function(){
+      var key = this.getAttribute('data-sort');
+      if (S.emSortKey === key) S.emSortDir = (S.emSortDir === 'asc' ? 'desc' : 'asc');
+      else { S.emSortKey = key; S.emSortDir = 'asc'; }
+      var arrows = this.parentNode.querySelectorAll('.sort-arrow');
+      for (var a = 0; a < arrows.length; a++) { arrows[a].className = 'sort-arrow'; arrows[a].textContent = '⇅'; }
+      var arrow = this.querySelector('.sort-arrow');
+      arrow.className = 'sort-arrow ' + S.emSortDir;
+      arrow.textContent = S.emSortDir === 'asc' ? '↑' : '↓';
+      S.emPage = 1;
+      loadEmails();
+    });
+  }
+  $('em-purge').addEventListener('click', function(){ openMask('mask-purge'); });
+  $('purge-run').addEventListener('click', runPurge);
+  $('view-raw-toggle').addEventListener('click', function(){ S.viewRawMode = !S.viewRawMode; renderMailView(); });
+
+  /* 系统设置 */
+  $('set-save-account').addEventListener('click', saveAccount);
+  $('set-save-time').addEventListener('click', saveTime);
+  $('set-save-retention').addEventListener('click', saveRetention);
+  $('set-save-wildcard').addEventListener('click', saveWildcard);
+  $('set-captcha').addEventListener('click', toggleCaptcha);
+  $('set-pubplain').addEventListener('click', togglePubPlain);
+  $('set-save-pubcount').addEventListener('click', savePubListCount);
+  $('set-pubcount').addEventListener('keydown', function(e){ if (e.key === 'Enter') savePubListCount(); });
+  $('set-recvapi').addEventListener('click', toggleRecvApi);
+  $('set-save-recvapi').addEventListener('click', saveRecvApiKey);
+  $('set-apikey-gen').addEventListener('click', genRecvApiKey);
+  $('set-apikey-copy').addEventListener('click', function(){ copyText($('set-apikey').value); toast('key 已复制'); });
+  // 浏览器前进/后退或手改 #hash 时切换页面
+  window.addEventListener('hashchange', function(){
+    var h = (location.hash || '').replace(/^#/, '');
+    if (PAGES.indexOf(h) >= 0 && h !== S.page) switchPage(h);
+  });
+  var mbModes = document.querySelectorAll('input[name="mb-mode"]');
+  for (var mm = 0; mm < mbModes.length; mm++) {
+    mbModes[mm].addEventListener('change', function(){ setMbMode(this.value); });
+  }
+  $('mb-batch-file-btn').addEventListener('click', function(){ $('mb-batch-file').click(); });
+  $('mb-batch-file').addEventListener('change', function(){
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function(){
+      $('mb-batch-text').value = String(reader.result || '');
+      $('mb-batch-file-name').textContent = f.name + '（' + parseBatchLines(reader.result).length + ' 行）';
+    };
+    reader.readAsText(f, 'utf-8');
+  });
+}
+
+/* ---------- 启动 ---------- */
+async function init(){
+  enhanceSecretFields();
+  bind();
+  try {
+    var me = await api('/api/me');
+    S.cfg = me.cfg;
+    showApp();
+    switchPage(initialPage());
+  } catch (e) {
+    showLogin();
+  }
+}
+
+init();
+})();
