@@ -175,6 +175,71 @@ const addr = (r) => (r.body.items || []).map((x) => x.address).sort();
   eq(legacy, [{ address: 'legacy@example.com', rule: 0 }], '旧库升级：存量邮箱 rule 默认 0（落在全部邮箱侧）');
 }
 
+/* ========== 场景 4：删除语义——规则邮箱页是「移出」，全部邮箱页才是真删除 ========== */
+{
+  const { sqlite, env, cookie, worker } = await mkReady();
+  await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'keep@example.com', rule: 1 }, headers: H(cookie) });
+  await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'gone@example.com', rule: 1 }, headers: H(cookie) });
+  sqlite.prepare('INSERT INTO emails (mailbox, to_addr, subject, received_at) VALUES (?,?,?,?)')
+    .run('keep@example.com', 'keep@example.com', 'hello', '2026-01-01T00:00:00.000Z');
+
+  const before = await call(worker, env, '/api/mailboxes', { headers: H(cookie) });
+  const ids = {};
+  for (const it of before.body.items) ids[it.address] = it.id;
+
+  // 规则邮箱页「移出」keep@example.com
+  const r1 = await call(worker, env, '/api/mailboxes', { method: 'DELETE', body: { ids: [ids['keep@example.com']], unrule: true }, headers: H(cookie) });
+  eq(r1.body.removed, 1, '移出：返回 removed=1');
+  const ruleA = await call(worker, env, '/api/mailboxes?scope=rule', { headers: H(cookie) });
+  const allA = await call(worker, env, '/api/mailboxes', { headers: H(cookie) });
+  ok(!addr(ruleA).includes('keep@example.com'), '移出后：不在「规则邮箱」');
+  ok(addr(allA).includes('keep@example.com'), '移出后：仍保留在「全部邮箱」（不删行）');
+  eq(sqlite.prepare('SELECT COUNT(*) AS c FROM emails WHERE to_addr = ?').get('keep@example.com').c, 1,
+    '移出后：已收邮件不丢');
+
+  // 全部邮箱页「删除」= 真删行
+  await call(worker, env, '/api/mailboxes', { method: 'DELETE', body: { ids: [ids['gone@example.com']], unrule: false }, headers: H(cookie) });
+  const ruleC = await call(worker, env, '/api/mailboxes?scope=rule', { headers: H(cookie) });
+  const allC = await call(worker, env, '/api/mailboxes', { headers: H(cookie) });
+  ok(!addr(ruleC).includes('gone@example.com'), '真删后：不在「规则邮箱」');
+  ok(!addr(allC).includes('gone@example.com'), '真删后：也不在「全部邮箱」');
+  eq(sqlite.prepare('SELECT COUNT(*) AS c FROM mailboxes').get().c, 1, '真删后：表里只剩 keep@example.com');
+}
+
+/* ========== 场景 5：移出后可加回（避免单向陷阱） ========== */
+{
+  const { env, cookie, worker } = await mkReady();
+  await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'a@example.com', rule: 1 }, headers: H(cookie) });
+  const one = await call(worker, env, '/api/mailboxes', { headers: H(cookie) });
+  const aid = one.body.items[0].id;
+  await call(worker, env, '/api/mailboxes', { method: 'DELETE', body: { ids: [aid], unrule: true }, headers: H(cookie) });
+
+  // 单个添加：规则邮箱页重复添加 = 纳入规则列表
+  const back = await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'a@example.com', rule: 1 }, headers: H(cookie) });
+  eq(back.body.adopted, true, '加回：重复添加返回 adopted=true');
+  const ruleB = await call(worker, env, '/api/mailboxes?scope=rule', { headers: H(cookie) });
+  ok(addr(ruleB).includes('a@example.com'), '加回：重新出现在「规则邮箱」');
+
+  // 全部邮箱页重复添加仍拒绝，且不得偷偷纳入规则列表
+  await call(worker, env, '/api/mailboxes', { method: 'DELETE', body: { ids: [aid], unrule: true }, headers: H(cookie) });
+  const dup = await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'a@example.com', rule: 0 }, headers: H(cookie) });
+  eq(dup.status, 400, '全部邮箱页重复添加仍然拒绝');
+  const ruleD = await call(worker, env, '/api/mailboxes?scope=rule', { headers: H(cookie) });
+  ok(!addr(ruleD).includes('a@example.com'), '被拒绝的重复添加不得改变 rule 归属');
+
+  // 批量添加：已存在的邮箱在规则页 = 纳入而非跳过
+  const bat = await call(worker, env, '/api/mailboxes', {
+    method: 'POST',
+    body: { items: [{ address: 'a@example.com' }, { address: 'b@example.com' }], status: 1, rule: 1 },
+    headers: H(cookie),
+  });
+  eq(bat.body.adopted, 1, '批量：已存在的 1 个计入 adopted');
+  eq(bat.body.added, 1, '批量：新建的 1 个计入 added');
+  eq(bat.body.skipped, 0, '批量：规则页不应出现 skipped');
+  const ruleE = await call(worker, env, '/api/mailboxes?scope=rule', { headers: H(cookie) });
+  eq(addr(ruleE), ['a@example.com', 'b@example.com'], '批量后：两个都进了「规则邮箱」');
+}
+
 /* ========== 汇总 ========== */
 console.log('');
 if (failures.length) {

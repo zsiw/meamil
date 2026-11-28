@@ -645,6 +645,7 @@ async function addMailboxesBatch(db, body) {
   const seenCode = new Set();
   let added = 0;
   let skipped = 0;
+  let adopted = 0;
   for (const it of items) {
     const line = String(it.line || it.address || '');
     const address = String(it.address || '').toLowerCase().trim();
@@ -656,8 +657,20 @@ async function addMailboxesBatch(db, body) {
     if (!dom) { fail('域名 ' + domain + ' 尚未添加，请先在「域名管理」中添加'); continue; }
     if (seenAddr.has(address)) { fail('与本批次前面的行重复'); continue; }
     seenAddr.add(address);
-    const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
-    if (exists) { skipped++; results.push({ line, address, ok: false, skipped: true, error: '邮箱已存在，跳过' }); continue; }
+    const exists = await db.prepare('SELECT id, query_code FROM mailboxes WHERE address = ?').bind(address).first();
+    if (exists) {
+      // 「规则邮箱」页重复添加 = 把已存在的邮箱纳入规则列表（「移出」清掉 flag 后可再加回，
+      // 不会走进死胡同）；「全部邮箱」页仍按重复跳过。
+      if (body.rule) {
+        await db.prepare('UPDATE mailboxes SET rule = 1 WHERE id = ?').bind(exists.id).run();
+        adopted++;
+        results.push({ line, address, ok: true, adopted: true, code: exists.query_code || '' });
+        continue;
+      }
+      skipped++;
+      results.push({ line, address, ok: false, skipped: true, error: '邮箱已存在，跳过' });
+      continue;
+    }
     let code = '';
     if (wantCode) {
       if (!/^[A-Za-z0-9_-]{4,32}$/.test(wantCode)) { fail('查询码只能是字母/数字/_/-，4-32 位'); continue; }
@@ -678,8 +691,8 @@ async function addMailboxesBatch(db, body) {
     added++;
     results.push({ line, address, ok: true, code });
   }
-  await logActivity(db, 'mailbox', '批量添加邮箱 ' + added + ' 个');
-  return json({ ok: true, added, skipped, total: items.length, results });
+  await logActivity(db, 'mailbox', '批量添加邮箱 ' + added + ' 个' + (adopted ? '（纳入规则邮箱 ' + adopted + ' 个）' : ''));
+  return json({ ok: true, added, adopted, skipped, total: items.length, results });
 }
 
 /* 随机批量生成邮箱：
@@ -891,8 +904,17 @@ async function handleApi(request, env, url) {
     const domain = address.split('@')[1];
     const dom = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(domain).first();
     if (!dom) return json({ error: '域名 ' + domain + ' 尚未添加，请先在「域名管理」中添加域名' }, 400);
-    const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
-    if (exists) return json({ error: '该邮箱已存在' }, 400);
+    const exists = await db.prepare('SELECT id, query_code FROM mailboxes WHERE address = ?').bind(address).first();
+    if (exists) {
+      // 「规则邮箱」页重复添加 = 把已存在的邮箱纳入规则列表（可从「规则邮箱」移出后再加回）；
+      // 「全部邮箱」页仍按重复拒绝。
+      if (body.rule) {
+        await db.prepare('UPDATE mailboxes SET rule = 1 WHERE id = ?').bind(exists.id).run();
+        await logActivity(db, 'mailbox', '加入规则邮箱 ' + address);
+        return json({ ok: true, adopted: true, code: exists.query_code || '' });
+      }
+      return json({ error: '该邮箱已存在' }, 400);
+    }
     let code = String(body.query_code || '').trim();
     if (code && !/^[A-Za-z0-9_-]{4,32}$/.test(code)) return json({ error: '查询码只能是字母/数字/_/-，4-32 位' }, 400);
     if (code && RESERVED_CODES.has(code.toLowerCase())) return json({ error: '查询码与系统保留路径冲突，请换一个' }, 400);
@@ -952,7 +974,20 @@ async function handleApi(request, env, url) {
   if (path === '/api/mailboxes' && method === 'DELETE') {
     const body = await readBody(request);
     const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
-    if (!ids.length) return json({ error: '请选择要删除的邮箱' }, 400);
+    if (!ids.length) return json({ error: '请选择要操作的邮箱' }, 400);
+    // 「规则邮箱」页的删除 = 移出规则列表（仅清 rule 标志），邮箱本体、查询码、已收邮件
+    // 全部保留在「全部邮箱」里；「全部邮箱」页的删除才是真删行（该邮箱同时从规则列表消失）。
+    if (body.unrule) {
+      for (const id of ids) {
+        const mb = await db.prepare('SELECT address, rule FROM mailboxes WHERE id = ?').bind(id).first();
+        if (mb && mb.rule) await logActivity(db, 'mailbox', '移出规则邮箱 ' + mb.address);
+      }
+      await db
+        .prepare('UPDATE mailboxes SET rule = 0 WHERE id IN (' + ids.map(() => '?').join(',') + ')')
+        .bind(...ids)
+        .run();
+      return json({ ok: true, removed: ids.length });
+    }
     for (const id of ids) {
       const mb = await db.prepare('SELECT address FROM mailboxes WHERE id = ?').bind(id).first();
       if (mb) await logActivity(db, 'mailbox', '删除邮箱 ' + mb.address);

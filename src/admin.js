@@ -263,6 +263,12 @@ function switchPage(page){
     }
     var suf = $('mb-count-suffix');
     if (suf) suf.textContent = sc ? ' 个规则邮箱' : ' 个邮箱';
+    // 「规则邮箱」页的删除 = 移出列表而非删行，按钮文案随范围切换
+    var del = $('mb-delete');
+    if (del) {
+      del.textContent = sc ? '移出' : '删除';
+      del.title = sc ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留在「全部邮箱」）' : '删除选中';
+    }
     loadMailboxes();
   }
   if (page === 'emails') loadEmails();
@@ -444,7 +450,7 @@ async function saveBatchMailboxes(){
   $('mb-modal-save').disabled = true;
   try {
     var r = await api('/api/mailboxes', { method: 'POST', body: { items: items, status: status, rule: S.mbScope === 'rule' ? 1 : 0 } });
-    var html = '<div class="hint">成功 ' + r.added + ' 个' + (r.skipped ? '，已存在跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 行</div>';
+    var html = '<div class="hint">成功 ' + r.added + ' 个' + (r.adopted ? '，已存在并纳入规则邮箱 ' + r.adopted + ' 个' : '') + (r.skipped ? '，已存在跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 行</div>';
     var fails = (r.results || []).filter(function(x){ return !x.ok && !x.skipped; });
     for (var i = 0; i < fails.length && i < 10; i++) {
       html += '<div class="hint" style="color:#cf1322">✕ ' + esc(fails[i].line) + '：' + esc(fails[i].error) + '</div>';
@@ -468,23 +474,33 @@ async function saveMailbox(){
   try {
     if (S.editingMbId) {
       await api('/api/mailboxes/' + S.editingMbId, { method: 'PUT', body: { address: address, status: status, query_code: code } });
+      toast('保存成功');
     } else {
-      await api('/api/mailboxes', { method: 'POST', body: { address: address, status: status, query_code: code, rule: S.mbScope === 'rule' ? 1 : 0 } });
+      var r = await api('/api/mailboxes', { method: 'POST', body: { address: address, status: status, query_code: code, rule: S.mbScope === 'rule' ? 1 : 0 } });
+      toast(r && r.adopted ? '已纳入规则邮箱' : '保存成功');
     }
     closeMask('mask-mb');
-    toast('保存成功');
     loadMailboxes();
   } catch (e) {}
 }
 
 async function deleteMailboxes(){
   var ids = Object.keys(S.mbSel).map(Number);
-  if (!ids.length) { toast('请先勾选要删除的邮箱'); return; }
-  if (!(await askConfirm({ text: '确定删除选中的 ' + ids.length + ' 个邮箱？', okText: '删除' }))) return;
+  var unrule = S.mbScope === 'rule'; // 规则邮箱页：移出列表而非删除邮箱
+  if (!ids.length) { toast(unrule ? '请先勾选要移出的邮箱' : '请先勾选要删除的邮箱'); return; }
+  if (unrule) {
+    if (!(await askConfirm({
+      title: '移出规则邮箱',
+      text: '将选中的 ' + ids.length + ' 个邮箱移出「规则邮箱」列表。邮箱本身、查询码和已收邮件都会保留在「全部邮箱」里，不会丢失。',
+      okText: '移出'
+    }))) return;
+  } else {
+    if (!(await askConfirm({ text: '确定删除选中的 ' + ids.length + ' 个邮箱？', okText: '删除' }))) return;
+  }
   try {
-    await api('/api/mailboxes', { method: 'DELETE', body: { ids: ids } });
+    await api('/api/mailboxes', { method: 'DELETE', body: { ids: ids, unrule: unrule } });
     S.mbSel = {};
-    toast('删除成功');
+    toast(unrule ? '已移出规则邮箱列表' : '删除成功');
     loadMailboxes();
   } catch (e) {}
 }
