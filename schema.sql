@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS mailboxes (
   address    TEXT UNIQUE NOT NULL,
   query_code TEXT,
   status     INTEGER DEFAULT 1,
-  created_at TEXT
+  created_at TEXT,
+  rule       INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS emails (
@@ -63,6 +64,11 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   recvApi = 收码 API 功能开关（'0' 关 / '1' 开，关=全部收码路由 401）
 --   apiKey = 收码 API 共用 key（5 种传法，fail-closed）
 --   publicToken = /public/genToken 签发的动态令牌（单活）
+-- mailboxes 表字段说明：
+--   query_code 查询码（4-32 位字母/数字/_/-，全局唯一；空则自动生成 20 位）
+--   rule       归属标识（1/0）：1 = 「规则邮箱」。单向包含——规则邮箱属于全部邮箱，
+--              但全部邮箱里的普通邮箱不会出现在「规则邮箱」列表。
+--              从「规则邮箱」页新建时写 1，从「全部邮箱」页新建时写 0（默认）。
 -- domains 表字段说明：
 --   status       启用状态（1/0，域名活动后才能开启）
 --   nameservers  Cloudflare 名称服务器（换行分隔，通常两条）

@@ -8,6 +8,7 @@ var S = {
   dmItems: [], dmSel: {}, dmQuery: '', dmFilter: '', dmSortKey: 'domain', dmSortDir: 'asc', dmPage: 1, dmSize: 20,
   cfConfigured: false, cfMasked: '', cfAccount: '', cfWorker: 'meamil', cfType: 'user', cfToken: '',
   cfg: null, editingMbId: 0, viewMail: null, viewRawMode: false, mbrDomMode: 'round',
+  mbScope: '', // 邮箱模块数据范围：'' = 全部邮箱，'rule' = 规则邮箱（两个菜单共用同一套模块）
   captchaEnabled: false, captchaToken: ''
 };
 
@@ -192,7 +193,11 @@ function hideBoot(){ var b = $('boot'); if (b) b.style.display = 'none'; }
 function showLogin(){ hideBoot(); $('login').style.display = 'flex'; $('app').classList.add('hidden'); loadCaptcha(); }
 function showApp(){ hideBoot(); $('login').style.display = 'none'; $('app').classList.remove('hidden'); }
 
-var PAGES = ['dashboard', 'mailboxes', 'emails', 'domains', 'settings'];
+var PAGES = ['dashboard', 'mailboxes', 'emails', 'rule', 'domains', 'settings'];
+/* 「规则邮箱」与「全部邮箱」是同一套模块的两种数据范围，共用同一个 section，
+   所以逻辑页 → 实际 section 需要一步映射（rule → mailboxes）。 */
+var PAGE_SEC = { rule: 'mailboxes' };
+function secOf(p){ return PAGE_SEC[p] || p; }
 function initialPage(){
   var h = (location.hash || '').replace(/^#/, '');
   return PAGES.indexOf(h) >= 0 ? h : 'dashboard';
@@ -242,10 +247,24 @@ function switchPage(page){
     items[i].classList.toggle('active', items[i].getAttribute('data-page') === page);
   }
   for (var j = 0; j < PAGES.length; j++) {
-    $('page-' + PAGES[j]).classList.toggle('hidden', PAGES[j] !== page);
+    var sec = $('page-' + secOf(PAGES[j]));
+    if (sec) sec.classList.toggle('hidden', secOf(PAGES[j]) !== secOf(page));
   }
   if (page === 'dashboard') loadDashboard();
-  if (page === 'mailboxes') loadMailboxes();
+  // 邮箱模块：「全部邮箱」与「规则邮箱」共用同一套 DOM，切换时只换数据范围。
+  // 顺带重置检索/翻页/勾选，避免两套视图互相串状态。
+  if (secOf(page) === 'mailboxes') {
+    var sc = (page === 'rule') ? 'rule' : '';
+    if (S.mbScope !== sc) {
+      S.mbScope = sc;
+      S.mbQuery = ''; S.mbStatus = ''; S.mbPage = 1; S.mbSel = {};
+      var se = $('mb-search'); if (se) se.value = '';
+      var sv = $('mb-status'); if (sv) sv.value = '';
+    }
+    var suf = $('mb-count-suffix');
+    if (suf) suf.textContent = sc ? ' 个规则邮箱' : ' 个邮箱';
+    loadMailboxes();
+  }
   if (page === 'emails') loadEmails();
   if (page === 'domains') loadDomains();
   if (page === 'settings') loadSettings();
@@ -284,7 +303,7 @@ async function loadDashboard(){
 /* ---------- 全部邮箱 ---------- */
 async function loadMailboxes(){
   try {
-    var d = await api('/api/mailboxes?q=' + encodeURIComponent(S.mbQuery) + '&status=' + S.mbStatus);
+    var d = await api('/api/mailboxes?scope=' + encodeURIComponent(S.mbScope) + '&q=' + encodeURIComponent(S.mbQuery) + '&status=' + S.mbStatus);
     var items = d.items || [];
     $('mb-total').textContent = items.length;
     for (var xi = 0; xi < items.length; xi++) S.mbIndex[items[xi].id] = items[xi]; // 记录以备导出
@@ -424,7 +443,7 @@ async function saveBatchMailboxes(){
   var status = $('mb-modal-status').checked ? 1 : 0;
   $('mb-modal-save').disabled = true;
   try {
-    var r = await api('/api/mailboxes', { method: 'POST', body: { items: items, status: status } });
+    var r = await api('/api/mailboxes', { method: 'POST', body: { items: items, status: status, rule: S.mbScope === 'rule' ? 1 : 0 } });
     var html = '<div class="hint">成功 ' + r.added + ' 个' + (r.skipped ? '，已存在跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 行</div>';
     var fails = (r.results || []).filter(function(x){ return !x.ok && !x.skipped; });
     for (var i = 0; i < fails.length && i < 10; i++) {
@@ -450,7 +469,7 @@ async function saveMailbox(){
     if (S.editingMbId) {
       await api('/api/mailboxes/' + S.editingMbId, { method: 'PUT', body: { address: address, status: status, query_code: code } });
     } else {
-      await api('/api/mailboxes', { method: 'POST', body: { address: address, status: status, query_code: code } });
+      await api('/api/mailboxes', { method: 'POST', body: { address: address, status: status, query_code: code, rule: S.mbScope === 'rule' ? 1 : 0 } });
     }
     closeMask('mask-mb');
     toast('保存成功');
@@ -566,7 +585,7 @@ async function saveMbRandom(){
   $('mbr-save').disabled = true;
   try {
     var r = await api('/api/mailboxes/random-generate', { method: 'POST', body: {
-      domains: doms, count: count, prefixLenMin: lenMin, prefixLenMax: lenMax, prefixType: prefixType, domainMode: S.mbrDomMode, codePrefix: codePrefix, status: status
+      domains: doms, count: count, prefixLenMin: lenMin, prefixLenMax: lenMax, prefixType: prefixType, domainMode: S.mbrDomMode, codePrefix: codePrefix, status: status, rule: S.mbScope === 'rule' ? 1 : 0
     }});
     var html = '<div class="hint">成功生成 ' + r.added + ' 个' + (r.skipped ? '，跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 个</div>';
     var fails = (r.results || []).filter(function(x){ return !x.ok; });

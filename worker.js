@@ -301,6 +301,14 @@ async function initDB(db) {
     } catch (e) {}
     await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '3').run();
   }
+  if (schemaVer < 4) {
+    // rule = 1 为「规则邮箱」。规则邮箱天然属于「全部邮箱」（全部邮箱就是不加过滤查全表），
+    // 但从「全部邮箱」新建的邮箱 rule 默认 0，不会混进「规则邮箱」——单向包含由此成立。
+    try {
+      await db.prepare('ALTER TABLE mailboxes ADD COLUMN rule INTEGER DEFAULT 0').run();
+    } catch (e) {}
+    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '4').run();
+  }
   // 该索引依赖 query_code 列，必须在上方 ALTER 之后创建（IF NOT EXISTS 幂等）
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_mailboxes_code ON mailboxes (query_code)').run();
 }
@@ -664,8 +672,8 @@ async function addMailboxesBatch(db, body) {
     }
     seenCode.add(code);
     await db
-      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
-      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code)
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule) VALUES (?,?,?,?,?)')
+      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code, body.rule ? 1 : 0)
       .run();
     added++;
     results.push({ line, address, ok: true, code });
@@ -751,8 +759,8 @@ async function generateRandomMailboxes(db, body) {
     }
     seenCode.add(code);
     await db
-      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
-      .bind(address, status, nowISO(), code)
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule) VALUES (?,?,?,?,?)')
+      .bind(address, status, nowISO(), code, body.rule ? 1 : 0)
       .run();
     added++;
     results.push({ address, ok: true, code });
@@ -852,9 +860,14 @@ async function handleApi(request, env, url) {
   if (path === '/api/mailboxes' && method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
     const status = url.searchParams.get('status');
+    // scope=rule → 只看「规则邮箱」；不传或其它值 → 全部邮箱（含规则邮箱，单向包含）
+    const scope = url.searchParams.get('scope') || '';
     let sql =
-      'SELECT m.id, m.address, m.query_code, m.status, m.created_at, (SELECT COUNT(*) FROM emails e WHERE e.to_addr = m.address) AS cnt FROM mailboxes m WHERE 1=1';
+      'SELECT m.id, m.address, m.query_code, m.status, m.created_at, m.rule, (SELECT COUNT(*) FROM emails e WHERE e.to_addr = m.address) AS cnt FROM mailboxes m WHERE 1=1';
     const binds = [];
+    if (scope === 'rule') {
+      sql += ' AND m.rule = 1';
+    }
     if (q) {
       sql += ' AND m.address LIKE ?';
       binds.push('%' + q + '%');
@@ -891,8 +904,8 @@ async function handleApi(request, env, url) {
       if (!code) return json({ error: '查询码生成失败，请重试' }, 500);
     }
     await db
-      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
-      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code)
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule) VALUES (?,?,?,?,?)')
+      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code, body.rule ? 1 : 0)
       .run();
     await logActivity(db, 'mailbox', '新增邮箱 ' + address + '（查询码 ' + code + '）');
     return json({ ok: true, code });
