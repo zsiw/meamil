@@ -113,6 +113,8 @@ input[type="radio"] { width: 15px; height: 15px; }
   font-size: 13px; border-radius: 4px; transition: all .15s;
 }
 .link-btn:hover { color: var(--primary-hover); text-decoration: underline; }
+.link-btn.danger { color: #d03050; }
+.link-btn.danger:hover { color: #b02038; }
 .captcha-refresh {
   height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px;
   background: #fff; color: var(--text-2); cursor: pointer;

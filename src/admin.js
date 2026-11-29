@@ -352,7 +352,7 @@ function renderMailboxes(items){
       '<td>' + it.cnt + '</td>' +
       '<td><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
-      '<td><div class="row-actions"><button class="link-btn mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '">编辑</button></div></td>' +
+      '<td><div class="row-actions"><button class="link-btn mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '">编辑</button><button class="link-btn danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '">' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
       '</tr>';
   }
   $('mb-tbody').innerHTML = html;
@@ -404,6 +404,13 @@ function renderMailboxes(items){
       $('mb-modal-code').value = this.getAttribute('data-code') || '';
       $('mb-modal-status').checked = this.getAttribute('data-status') === '1';
       openMask('mask-mb');
+    });
+  }
+  // 每行「删除/移出」按钮：复用 deleteMbByIds 核心，语义随 S.mbScope 切换（见下方注释）
+  var dels = document.querySelectorAll('#mb-tbody .mb-del');
+  for (var d2 = 0; d2 < dels.length; d2++) {
+    dels[d2].addEventListener('click', function(){
+      deleteMbByIds([Number(this.getAttribute('data-id'))]);
     });
   }
 }
@@ -498,10 +505,20 @@ async function deleteMailboxes(){
   var ids = Object.keys(S.mbSel).map(Number);
   var unrule = S.mbScope === 'rule'; // 规则邮箱页：移出列表而非删除邮箱
   if (!ids.length) { toast(unrule ? '请先勾选要移出的邮箱' : '请先勾选要删除的邮箱'); return; }
+  await deleteMbByIds(ids);
+}
+
+/* 核心删除：给定一组邮箱 id，走【确认 → 规则保护 → 删除】完整流程。
+   工具栏批量删除与每行「删除/移出」按钮共用，保证两处行为完全一致。
+   语义随 S.mbScope 切换：规则邮箱页 = 移出列表（仅清 rule 标志）；
+   全部邮箱页 = 真删除，且被规则邮箱占用时拦截。 */
+async function deleteMbByIds(ids){
+  var unrule = S.mbScope === 'rule'; // 规则邮箱页：移出列表而非删除邮箱
+  var one = ids.length === 1;
   if (unrule) {
     if (!(await askConfirm({
       title: '移出规则邮箱',
-      text: '将选中的 ' + ids.length + ' 个邮箱移出「规则邮箱」列表。邮箱本身、查询码和已收邮件都会保留在「全部邮箱」里，不会丢失。',
+      text: (one ? '将该邮箱移出「规则邮箱」列表' : '将选中的 ' + ids.length + ' 个邮箱移出「规则邮箱」列表') + '。邮箱本身、查询码和已收邮件都会保留在「全部邮箱」里，不会丢失。',
       okText: '移出'
     }))) return;
   } else {
@@ -519,7 +536,7 @@ async function deleteMailboxes(){
       await askConfirm({ title: '无法删除', html: '已在规则邮箱里使用，请先去' + link + '！' + extra, okText: '知道了', hideCancel: true });
       return;
     }
-    if (!(await askConfirm({ text: '确定删除选中的 ' + ids.length + ' 个邮箱？', okText: '删除' }))) return;
+    if (!(await askConfirm({ text: one ? '确定删除该邮箱？删除后其查询码与已收邮件将一并清除。' : '确定删除选中的 ' + ids.length + ' 个邮箱？', okText: '删除' }))) return;
   }
   try {
     await api('/api/mailboxes', { method: 'DELETE', body: { ids: ids, unrule: unrule } });
