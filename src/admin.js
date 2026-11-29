@@ -10,6 +10,7 @@ var S = {
   cfg: null, editingMbId: 0, viewMail: null, viewRawMode: false, mbrDomMode: 'round',
   mbScope: '', // 邮箱模块数据范围：'' = 全部邮箱，'rule' = 规则邮箱（两个菜单共用同一套模块）
   mbJump: '',  // 从删除提示的锚点跳过来时带的搜索词，用于在「规则邮箱」里定位该邮箱
+  ruSel: {}, ruIndex: {}, ruItems: [], ruQuery: '', ruPage: 1, ruSize: 20, editingRuId: 0, ruExportSep: 'tab',
   captchaEnabled: false, captchaToken: ''
 };
 
@@ -195,7 +196,7 @@ function hideBoot(){ var b = $('boot'); if (b) b.style.display = 'none'; }
 function showLogin(){ hideBoot(); $('login').style.display = 'flex'; $('app').classList.add('hidden'); loadCaptcha(); }
 function showApp(){ hideBoot(); $('login').style.display = 'none'; $('app').classList.remove('hidden'); }
 
-var PAGES = ['dashboard', 'mailboxes', 'emails', 'rule', 'domains', 'settings'];
+var PAGES = ['dashboard', 'mailboxes', 'emails', 'rule', 'rules', 'domains', 'settings'];
 /* 「规则邮箱」与「全部邮箱」是同一套模块的两种数据范围，共用同一个 section，
    所以逻辑页 → 实际 section 需要一步映射（rule → mailboxes）。 */
 var PAGE_SEC = { rule: 'mailboxes' };
@@ -282,6 +283,7 @@ function switchPage(page){
     loadMailboxes();
   }
   if (page === 'emails') loadEmails();
+  if (page === 'rules') loadRules();
   if (page === 'domains') loadDomains();
   if (page === 'settings') loadSettings();
   // 记住当前页：刷新/直链不再跳回仪表盘
@@ -583,6 +585,223 @@ function exportMailboxes(){
   var name = '邮箱导出_' + t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + '_' + pad(t.getHours()) + pad(t.getMinutes()) + pad(t.getSeconds()) + '.txt';
   downloadText(name, lines.join('\n'));
   toast('已导出 ' + lines.length + ' 个邮箱' + (noCode ? '（跳过 ' + noCode + ' 个无查询码）' : ''));
+}
+
+/* ================= 规则管理 ================= */
+function ruleVal(v){ return (v == null || v === '') ? '-' : v; }
+
+async function loadRules(){
+  try {
+    var d = await api('/api/rules?q=' + encodeURIComponent(S.ruQuery));
+    var items = d.items || [];
+    S.ruItems = items;
+    $('ru-total').textContent = items.length;
+    for (var xi = 0; xi < items.length; xi++) S.ruIndex[items[xi].id] = items[xi];
+    var size = S.ruSize || PAGE_SIZE;
+    var pages = Math.max(1, Math.ceil(items.length / size));
+    if (S.ruPage > pages) S.ruPage = pages;
+    renderRules(items.slice((S.ruPage - 1) * size, S.ruPage * size));
+    renderPager($('ru-pagination'), S.ruPage, pages, items.length, size, function(p){ S.ruPage = p; loadRules(); }, function(sz){ S.ruSize = sz; S.ruPage = 1; loadRules(); });
+  } catch (e) {}
+}
+
+function renderRules(items){
+  var html = '';
+  if (!items.length) html = '<tr><td colspan="6"><div class="empty">暂无规则</div></td></tr>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var checked = S.ruSel[it.id] ? ' checked' : '';
+    var mtTag = '<span class="tag ' + (it.match_type === 'equal' ? 'tag-off' : 'tag-ok') + '" style="margin-left:6px">' + (it.match_type === 'equal' ? '等值' : '包含') + '</span>';
+    html += '<tr>' +
+      '<td><input type="checkbox" class="checkbox ru-check" data-id="' + it.id + '"' + checked + '></td>' +
+      '<td>' + esc(it.name) + mtTag + '</td>' +
+      '<td>' + esc(ruleVal(it.sender)) + '</td>' +
+      '<td>' + esc(ruleVal(it.recipient)) + '</td>' +
+      '<td>' + esc(ruleVal(it.body)) + '</td>' +
+      '<td><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '"><span class="i">✏️</span>编辑</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则"><span class="i">🗑</span>删除</button></div></td>' +
+      '</tr>';
+  }
+  $('ru-tbody').innerHTML = html;
+
+  var checks = document.querySelectorAll('#ru-tbody .ru-check');
+  for (var c = 0; c < checks.length; c++) {
+    checks[c].addEventListener('change', function(){
+      var id = Number(this.getAttribute('data-id'));
+      if (this.checked) S.ruSel[id] = true; else delete S.ruSel[id];
+    });
+  }
+  var edits = document.querySelectorAll('#ru-tbody .ru-edit');
+  for (var e2 = 0; e2 < edits.length; e2++) {
+    edits[e2].addEventListener('click', function(){ openRuEdit(Number(this.getAttribute('data-id'))); });
+  }
+  var dels = document.querySelectorAll('#ru-tbody .ru-del');
+  for (var d2 = 0; d2 < dels.length; d2++) {
+    dels[d2].addEventListener('click', function(){ deleteRules([Number(this.getAttribute('data-id'))]); });
+  }
+}
+
+function setRuMode(mode){
+  $('ru-single-wrap').style.display = mode === 'single' ? '' : 'none';
+  $('ru-batch-wrap').style.display = mode === 'batch' ? '' : 'none';
+  $('ru-import-wrap').style.display = mode === 'import' ? '' : 'none';
+}
+
+function openRuAdd(){
+  S.editingRuId = 0;
+  $('ru-modal-title').textContent = '添加规则';
+  $('ru-mode-row').style.display = '';
+  var radios = document.querySelectorAll('input[name="ru-mode"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === 'single');
+  setRuMode('single');
+  $('ru-name').value = '';
+  $('ru-sender').value = '';
+  $('ru-recipient').value = '';
+  $('ru-body').value = '';
+  var mr = document.querySelectorAll('input[name="ru-match"]');
+  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === 'contains');
+  $('ru-batch-text').value = '';
+  $('ru-batch-result').innerHTML = '';
+  $('ru-import-text').value = '';
+  $('ru-import-text').style.display = 'none';
+  $('ru-import-name').textContent = '';
+  $('ru-import-result').innerHTML = '';
+  openMask('mask-ru');
+}
+
+function openRuEdit(id){
+  var it = S.ruIndex[id];
+  if (!it) return;
+  S.editingRuId = id;
+  $('ru-modal-title').textContent = '编辑规则';
+  $('ru-mode-row').style.display = 'none';
+  setRuMode('single');
+  $('ru-name').value = it.name || '';
+  $('ru-sender').value = it.sender || '';
+  $('ru-recipient').value = it.recipient || '';
+  $('ru-body').value = it.body || '';
+  var mr = document.querySelectorAll('input[name="ru-match"]');
+  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === (it.match_type === 'equal' ? 'equal' : 'contains'));
+  openMask('mask-ru');
+}
+
+// 解析批量/导入文本：每行 规则名称⇥发件人⇥收件人⇥正文⇥匹配方式（Tab 分隔）
+function parseRuleLines(text){
+  var lines = String(text || '').split(/\r?\n/);
+  var items = [];
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].replace(/\t+$/, ''); // 去掉行尾多余 Tab，避免尾部空字段误拆
+    if (!line.trim()) continue;
+    var p = line.split('\t');
+    items.push({
+      name: (p[0] || '').trim(),
+      sender: (p[1] || '').trim(),
+      recipient: (p[2] || '').trim(),
+      body: (p[3] || '').trim(),
+      match_type: (p[4] || '').trim(),
+      line: lines[i]
+    });
+  }
+  return items;
+}
+
+async function saveBatchRules(text, resultEl){
+  var items = parseRuleLines(text);
+  if (!items.length) { toast('请先输入或导入要添加的规则'); return; }
+  $('ru-modal-save').disabled = true;
+  try {
+    var r = await api('/api/rules', { method: 'POST', body: { items: items } });
+    var html = '<div class="hint">成功 ' + r.added + ' 条' + (r.skipped ? '，跳过 ' + r.skipped + ' 条' : '') + '，共 ' + r.total + ' 行</div>';
+    var fails = (r.results || []).filter(function(x){ return !x.ok && !x.skipped; });
+    for (var i = 0; i < fails.length && i < 10; i++) {
+      html += '<div class="hint" style="color:#cf1322">✕ ' + esc(fails[i].line) + '：' + esc(fails[i].error) + '</div>';
+    }
+    if (fails.length > 10) html += '<div class="hint" style="color:#cf1322">…另有 ' + (fails.length - 10) + ' 条失败</div>';
+    resultEl.innerHTML = html;
+    toast('批量添加完成：成功 ' + r.added + ' 条');
+    loadRules();
+  } catch (e) {
+  } finally {
+    $('ru-modal-save').disabled = false;
+  }
+}
+
+async function saveRule(){
+  var modeEl = document.querySelector('input[name="ru-mode"]:checked');
+  var mode = modeEl ? modeEl.value : 'single';
+  if (!S.editingRuId && mode === 'batch') return saveBatchRules($('ru-batch-text').value, $('ru-batch-result'));
+  if (!S.editingRuId && mode === 'import') return saveBatchRules($('ru-import-text').value, $('ru-import-result'));
+  var name = $('ru-name').value.trim();
+  var sender = $('ru-sender').value.trim();
+  var recipient = $('ru-recipient').value.trim();
+  var body = $('ru-body').value.trim();
+  var matchEl = document.querySelector('input[name="ru-match"]:checked');
+  var match_type = matchEl ? matchEl.value : 'contains';
+  try {
+    if (S.editingRuId) {
+      await api('/api/rules/' + S.editingRuId, { method: 'PUT', body: { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type } });
+      toast('保存成功');
+    } else {
+      await api('/api/rules', { method: 'POST', body: { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type } });
+      toast('添加成功');
+    }
+    closeMask('mask-ru');
+    loadRules();
+  } catch (e) {}
+}
+
+async function deleteRules(ids){
+  if (!ids || !ids.length) { toast('请先勾选要删除的规则'); return; }
+  var one = ids.length === 1;
+  if (!(await askConfirm({ text: one ? '确定删除该规则？' : '确定删除选中的 ' + ids.length + ' 条规则？', okText: '删除' }))) return;
+  try {
+    await api('/api/rules', { method: 'DELETE', body: { ids: ids } });
+    S.ruSel = {};
+    toast('删除成功');
+    loadRules();
+  } catch (e) {}
+}
+
+/* ---------- 批量导出规则（自定分隔符，默认 Tab） ---------- */
+function openRuExport(){
+  var ids = Object.keys(S.ruSel).map(Number);
+  // 有勾选导出勾选的，否则导出当前列表（含搜索过滤）
+  var list = ids.length ? ids.map(function(id){ return S.ruIndex[id]; }).filter(Boolean) : S.ruItems;
+  if (!list.length) { toast('没有可导出的规则'); return; }
+  S.ruExportList = list;
+  var radios = document.querySelectorAll('input[name="rexp-sep"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === 'tab');
+  $('rexp-custom').value = '';
+  $('rexp-custom').style.display = 'none';
+  $('rexp-count').textContent = '将导出 ' + list.length + ' 条规则（' + (ids.length ? '选中的' : '当前列表全部') + '）';
+  openMask('mask-rexp');
+}
+
+function rexpSepChar(){
+  var sel = document.querySelector('input[name="rexp-sep"]:checked');
+  var v = sel ? sel.value : 'tab';
+  if (v === 'comma') return ',';
+  if (v === 'semicolon') return ';';
+  if (v === 'custom') return $('rexp-custom').value;
+  return '\t';
+}
+
+function doExportRules(){
+  var sep = rexpSepChar();
+  if (!sep) { toast('请填写自定义分隔符'); return; }
+  if (sep === '|') { toast('分隔符不能用 |（正文内部用 | 分隔多关键词）'); return; }
+  var list = S.ruExportList || [];
+  if (!list.length) { toast('没有可导出的规则'); return; }
+  var lines = [];
+  for (var i = 0; i < list.length; i++) {
+    var it = list[i];
+    lines.push([it.name, it.sender, it.recipient, it.body, it.match_type === 'equal' ? '等值' : '包含'].join(sep));
+  }
+  var t = new Date();
+  var pad = function(n){ return (n < 10 ? '0' : '') + n; };
+  var name = '规则导出_' + t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + '_' + pad(t.getHours()) + pad(t.getMinutes()) + pad(t.getSeconds()) + '.txt';
+  downloadText(name, lines.join('\n'));
+  closeMask('mask-rexp');
+  toast('已导出 ' + lines.length + ' 条规则');
 }
 
 /* ---------- 随机生成邮箱 ---------- */
@@ -1321,6 +1540,45 @@ function bind(){
       renderDomainTable();
     });
   }
+
+  /* 规则管理 */
+  $('ru-add').addEventListener('click', openRuAdd);
+  $('ru-modal-save').addEventListener('click', saveRule);
+  $('ru-refresh').addEventListener('click', loadRules);
+  $('ru-delete').addEventListener('click', function(){ deleteRules(Object.keys(S.ruSel).map(Number)); });
+  $('ru-export').addEventListener('click', openRuExport);
+  $('ru-search').addEventListener('input', function(){ S.ruQuery = this.value; S.ruPage = 1; loadRules(); });
+  $('ru-check-all').addEventListener('change', function(){
+    var checks = document.querySelectorAll('#ru-tbody .ru-check');
+    for (var c = 0; c < checks.length; c++) {
+      checks[c].checked = this.checked;
+      var id = Number(checks[c].getAttribute('data-id'));
+      if (this.checked) S.ruSel[id] = true; else delete S.ruSel[id];
+    }
+  });
+  var ruModes = document.querySelectorAll('input[name="ru-mode"]');
+  for (var rm = 0; rm < ruModes.length; rm++) {
+    ruModes[rm].addEventListener('change', function(){ setRuMode(this.value); });
+  }
+  $('ru-import-btn').addEventListener('click', function(){ $('ru-import-file').click(); });
+  $('ru-import-file').addEventListener('change', function(){
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function(){
+      $('ru-import-text').value = String(reader.result || '');
+      $('ru-import-text').style.display = '';
+      $('ru-import-name').textContent = f.name + '（' + parseRuleLines(reader.result).length + ' 行）';
+    };
+    reader.readAsText(f, 'utf-8');
+  });
+  var rexpSeps = document.querySelectorAll('input[name="rexp-sep"]');
+  for (var rs = 0; rs < rexpSeps.length; rs++) {
+    rexpSeps[rs].addEventListener('change', function(){
+      $('rexp-custom').style.display = this.value === 'custom' ? '' : 'none';
+    });
+  }
+  $('rexp-run').addEventListener('click', doExportRules);
 
   /* 通用确认弹窗 */
   $('confirm-ok').addEventListener('click', function(){ closeConfirm(true); });

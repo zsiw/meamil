@@ -68,6 +68,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
         规则邮箱
       </div>
+      <div class="nav-item" data-page="rules">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+        规则管理
+      </div>
       <div class="nav-item" data-page="domains">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 010 18a15 15 0 010-18"/></svg>
         域名管理
@@ -184,6 +188,39 @@
           </div>
           <div class="pager">
             <nav class="pagination" id="mb-pagination"></nav>
+          </div>
+        </div>
+      </section>
+
+      <!-- 规则管理 -->
+      <section id="page-rules" class="hidden">
+        <div class="panel">
+          <div class="toolbar" style="padding:16px 16px 0">
+            <button class="btn btn-primary" id="ru-add">＋ 添加规则</button>
+            <input class="inp search" id="ru-search" placeholder="搜索规则名称 / 发件人 / 收件人 / 正文">
+            <button class="btn btn-ghost" id="ru-refresh" title="刷新">刷新</button>
+            <button class="btn btn-danger" id="ru-delete" title="删除选中">删除</button>
+            <button class="btn btn-ghost" id="ru-export" title="导出规则（自定分隔符，默认 Tab）">📄 批量导出</button>
+            <div class="grow"></div>
+            <span class="count"><b id="ru-total">0</b> 条规则</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:44px"><input type="checkbox" class="checkbox" id="ru-check-all"></th>
+                  <th>规则名称</th>
+                  <th>发件人匹配</th>
+                  <th>收件人匹配</th>
+                  <th>正文匹配</th>
+                  <th style="text-align:right">操作</th>
+                </tr>
+              </thead>
+              <tbody id="ru-tbody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <nav class="pagination" id="ru-pagination"></nav>
           </div>
         </div>
       </section>
@@ -566,6 +603,73 @@
         <button class="btn btn-ghost" id="cf-test">测试连接</button>
         <button class="btn btn-primary" id="cf-save">保存</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- 规则 添加/编辑 弹窗 -->
+<div class="mask" id="mask-ru">
+  <div class="modal">
+    <button class="modal-close" title="关闭" onclick="closeMask('mask-ru')">×</button>
+    <h3 id="ru-modal-title">添加规则</h3>
+    <div class="modal-body">
+      <div class="radio-line" id="ru-mode-row">
+        <label><input type="radio" name="ru-mode" value="single" checked> 单个添加</label>
+        <label><input type="radio" name="ru-mode" value="batch"> 批量添加</label>
+        <label><input type="radio" name="ru-mode" value="import"> 导入</label>
+      </div>
+      <div id="ru-single-wrap">
+        <input class="field" id="ru-name" placeholder="规则名称（必填，不可与已有重名）">
+        <input class="field" id="ru-sender" placeholder="发件人（匹配邮箱地址关键字）">
+        <input class="field" id="ru-recipient" placeholder="收件人（匹配邮箱地址关键字）">
+        <input class="field" id="ru-body" placeholder="正文（多关键词用 | 分隔）">
+        <div class="radio-line" style="margin-top:12px">
+          <span>匹配方式</span>
+          <label><input type="radio" name="ru-match" value="contains" checked> 包含</label>
+          <label><input type="radio" name="ru-match" value="equal"> 等值</label>
+        </div>
+      </div>
+      <div id="ru-batch-wrap" style="display:none">
+        <textarea class="ta" id="ru-batch-text" rows="8" placeholder="每行一条规则，字段用 Tab 分隔：&#10;规则名称⇥发件人⇥收件人⇥正文⇥匹配方式&#10;匹配方式填：包含 或 等值（留空默认包含）&#10;正文多关键词用 | 分隔&#10;示例：&#10;注册确认⇥noreply@example.com⇥⇥激活|验证⇥包含"></textarea>
+        <div class="hint">格式：规则名称⇥发件人⇥收件人⇥正文⇥匹配方式（Tab 分隔）。发件人/收件人/正文可留空（用 - 表示），但至少填一项。</div>
+        <div id="ru-batch-result"></div>
+      </div>
+      <div id="ru-import-wrap" style="display:none">
+        <button class="btn btn-ghost" id="ru-import-btn" type="button">📄 选择文件导入</button>
+        <input type="file" id="ru-import-file" accept=".txt,.csv" style="display:none">
+        <div class="hint" id="ru-import-name" style="margin-top:8px"></div>
+        <textarea class="ta" id="ru-import-text" rows="8" style="display:none"></textarea>
+        <div class="hint">支持 .txt / .csv，每行一条规则，字段用 Tab 分隔：规则名称⇥发件人⇥收件人⇥正文⇥匹配方式。导入前可预览/编辑。</div>
+        <div id="ru-import-result"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeMask('mask-ru')">取消</button>
+      <button class="btn btn-primary" id="ru-modal-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 规则 批量导出 弹窗 -->
+<div class="mask" id="mask-rexp">
+  <div class="modal" style="width:440px">
+    <button class="modal-close" title="关闭" onclick="closeMask('mask-rexp')">×</button>
+    <h3>批量导出规则</h3>
+    <div class="modal-body">
+      <div class="radio-line" id="rexp-sep-row">
+        <span>分隔符</span>
+        <label><input type="radio" name="rexp-sep" value="tab" checked> Tab</label>
+        <label><input type="radio" name="rexp-sep" value="comma"> 逗号 ,</label>
+        <label><input type="radio" name="rexp-sep" value="semicolon"> 分号 ;</label>
+        <label><input type="radio" name="rexp-sep" value="custom"> 自定义</label>
+      </div>
+      <input class="field" id="rexp-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
+      <div class="hint">导出文本每行一条规则：规则名称分隔符发件人分隔符收件人分隔符正文分隔符匹配方式。正文内部多关键词用 | 分隔，<b>建议分隔符不要选 |</b>。</div>
+      <div class="hint" id="rexp-count"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeMask('mask-rexp')">取消</button>
+      <button class="btn btn-primary" id="rexp-run">导出</button>
     </div>
   </div>
 </div>

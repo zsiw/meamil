@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --experimental-sqlite test/recv-api.test.mjs && node --experimental-sqlite test/rule-mailbox.test.mjs"
+    "test": "node --experimental-sqlite test/recv-api.test.mjs && node --experimental-sqlite test/rule-mailbox.test.mjs && node --experimental-sqlite test/rules.test.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

@@ -257,6 +257,9 @@ async function initDB(db) {
       'CREATE TABLE IF NOT EXISTS mailboxes (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT)'
     ),
     db.prepare(
+      'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', created_at TEXT)'
+    ),
+    db.prepare(
       'CREATE TABLE IF NOT EXISTS emails (id INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT, from_name TEXT, from_addr TEXT, to_addr TEXT, subject TEXT, preview TEXT, body_html TEXT, body_text TEXT, received_at TEXT)'
     ),
     db.prepare(
@@ -786,6 +789,56 @@ async function generateRandomMailboxes(db, body) {
   return json({ ok: true, added, skipped, total: count, results });
 }
 
+/* 校验并规范化规则字段：name 必填，sender/recipient/body 至少一项，match_type 等值/包含 */
+function normalizeRule(input, base) {
+  const pick = (k, d) => (input[k] !== undefined ? String(input[k] ?? '') : base ? String(base[k] ?? '') : d);
+  const name = pick('name', '').trim();
+  const sender = pick('sender', '').trim();
+  const recipient = pick('recipient', '').trim();
+  const body = pick('body', '').trim();
+  let mt = pick('match_type', base ? base.match_type : 'contains').trim();
+  mt = mt === 'equal' || mt === '等值' ? 'equal' : 'contains';
+  if (!name) return { error: '规则名称不能为空' };
+  if (!sender && !recipient && !body) return { error: '发件人、收件人、正文至少填写一项' };
+  return { name, sender, recipient, body, match_type: mt };
+}
+
+/* 批量添加规则：逐行校验，重名跳过，失败行回传明细 */
+async function addRulesBatch(db, items) {
+  const results = [];
+  let added = 0,
+    skipped = 0;
+  const seen = new Set();
+  for (const raw of items) {
+    const line = raw && raw.line ? String(raw.line) : '';
+    const r = normalizeRule(raw || {});
+    if (r.error) {
+      results.push({ line, ok: false, error: r.error });
+      continue;
+    }
+    if (seen.has(r.name)) {
+      skipped++;
+      results.push({ line, ok: false, skipped: true, error: '与本批次前面的规则重名' });
+      continue;
+    }
+    const dup = await db.prepare('SELECT id FROM rules WHERE name = ?').bind(r.name).first();
+    if (dup) {
+      skipped++;
+      results.push({ line, ok: false, skipped: true, error: '规则名称已存在' });
+      continue;
+    }
+    seen.add(r.name);
+    await db
+      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, created_at) VALUES (?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, nowISO())
+      .run();
+    added++;
+    results.push({ line, ok: true });
+  }
+  await logActivity(db, 'rule', '批量添加规则 ' + added + ' 个');
+  return json({ ok: true, added, skipped, total: items.length, results });
+}
+
 async function handleApi(request, env, url) {
   const db = env.db;
   const method = request.method;
@@ -1004,6 +1057,70 @@ async function handleApi(request, env, url) {
     }
     await db
       .prepare('DELETE FROM mailboxes WHERE id IN (' + ids.map(() => '?').join(',') + ')')
+      .bind(...ids)
+      .run();
+    return json({ ok: true });
+  }
+
+  /* 规则管理 */
+  if (path === '/api/rules' && method === 'GET') {
+    const q = (url.searchParams.get('q') || '').toLowerCase().trim();
+    let sql = 'SELECT id, name, sender, recipient, body, match_type, created_at FROM rules WHERE 1=1';
+    const binds = [];
+    if (q) {
+      sql += ' AND (LOWER(name) LIKE ? OR LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ?)';
+      const like = '%' + q + '%';
+      binds.push(like, like, like, like);
+    }
+    sql += ' ORDER BY id DESC';
+    let stmt = db.prepare(sql);
+    for (const b of binds) stmt = stmt.bind(b);
+    const items = (await stmt.all()).results || [];
+    return json({ items });
+  }
+
+  if (path === '/api/rules' && method === 'POST') {
+    const body = await readBody(request);
+    if (Array.isArray(body.items)) return addRulesBatch(db, body.items);
+    const r = normalizeRule(body);
+    if (r.error) return json({ error: r.error }, 400);
+    const dup = await db.prepare('SELECT id FROM rules WHERE name = ?').bind(r.name).first();
+    if (dup) return json({ error: '规则名称已存在' }, 400);
+    await db
+      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, created_at) VALUES (?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, nowISO())
+      .run();
+    await logActivity(db, 'rule', '新增规则 ' + r.name);
+    return json({ ok: true });
+  }
+
+  if (path.startsWith('/api/rules/') && method === 'PUT') {
+    const id = parseInt(path.split('/')[3], 10);
+    const body = await readBody(request);
+    const old = await db.prepare('SELECT * FROM rules WHERE id = ?').bind(id).first();
+    if (!old) return json({ error: '规则不存在' }, 404);
+    const r = normalizeRule(body, old);
+    if (r.error) return json({ error: r.error }, 400);
+    const dup = await db.prepare('SELECT id FROM rules WHERE name = ? AND id != ?').bind(r.name, id).first();
+    if (dup) return json({ error: '规则名称已存在' }, 400);
+    await db
+      .prepare('UPDATE rules SET name = ?, sender = ?, recipient = ?, body = ?, match_type = ? WHERE id = ?')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, id)
+      .run();
+    await logActivity(db, 'rule', '修改规则 ' + r.name);
+    return json({ ok: true });
+  }
+
+  if (path === '/api/rules' && method === 'DELETE') {
+    const body = await readBody(request);
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
+    if (!ids.length) return json({ error: '请选择要删除的规则' }, 400);
+    for (const id of ids) {
+      const r = await db.prepare('SELECT name FROM rules WHERE id = ?').bind(id).first();
+      if (r) await logActivity(db, 'rule', '删除规则 ' + r.name);
+    }
+    await db
+      .prepare('DELETE FROM rules WHERE id IN (' + ids.map(() => '?').join(',') + ')')
       .bind(...ids)
       .run();
     return json({ ok: true });
