@@ -76,6 +76,8 @@ select.sel, select.form-input { width: auto; padding: 0 10px; }
 /* 水平并排（form-row）的输入框保持顶端对齐，不叠加纵向堆叠间距 */
 .settings-block .field + .field { margin-top: 0; }
 .radio-line { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 14px; color: var(--text-1); }
+/* 弹窗内：单选/复选行与下方内容保持 12px 间距，避免与输入框贴在一起 */
+.modal .radio-line { margin-bottom: 12px; }
 .radio-line label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 input[type="radio"], input[type="checkbox"].checkbox { accent-color: var(--primary); cursor: pointer; }
 input[type="radio"] { width: 15px; height: 15px; }
