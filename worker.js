@@ -1943,12 +1943,146 @@ function plainTextResponse(content, status) {
   });
 }
 
+/* ================= 规则邮箱查询码查看（规则执行链） =================
+ *
+ * 规则管理与规则邮箱关联，仅用于查询码邮件查看。对每条启用规则（按添加顺序）按序执行：
+ *   启用状态（总开关，停用 = 整条链不跑）→ 搜索范围（只看最近 X 封收件）
+ *   → 匹配判定（发件人 ∧ 收件人 ∧ 正文，判定运算符 = 匹配方式；正文多关键词 | 为或）
+ *   → 显示数量（命中里取最新 Y 封）→ 显示方式（HTML / 纯文本）
+ *   → 屏蔽清单（仅纯文本：删 开始文本→结尾文本 整段）→ 显示字符数（仅纯文本：最后截断）
+ * 规则邮箱的查询码页只走这条链，旧查看方式（历史列表/纯文本页）对规则邮箱不再使用；
+ * 普通邮箱的查询码页保持旧查看方式不变。规则邮箱的添加/移出不影响查询码。
+ */
+
+/* 单字段匹配：关键字为空 = 不限；contains 包含 / equal 等值（大小写不敏感） */
+function ruleFieldHit(value, keyword, matchType) {
+  const v = String(value || '').toLowerCase();
+  const k = String(keyword || '').toLowerCase();
+  if (!k) return true;
+  return matchType === 'equal' ? v === k : v.indexOf(k) >= 0;
+}
+
+/* 匹配判定：填了的条件都要满足（与）；正文多关键词用 | 分隔（或） */
+function ruleMatchMail(rule, mail) {
+  if (rule.sender && !ruleFieldHit(mail.from_addr, rule.sender, rule.match_type)) return false;
+  if (rule.recipient && !ruleFieldHit(mail.to_addr, rule.recipient, rule.match_type)) return false;
+  const kws = String(rule.body || '')
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (kws.length) {
+    const text = toCleanText(mail).toLowerCase();
+    let hit = false;
+    for (const kw of kws) {
+      const ok = rule.match_type === 'equal' ? text === kw.toLowerCase() : text.indexOf(kw.toLowerCase()) >= 0;
+      if (ok) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) return false;
+  }
+  return true;
+}
+
+function ruleParseBlockList(v) {
+  try {
+    const arr = JSON.parse(v || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+/* 屏蔽清单：删除 开始文本→结尾文本 整段（含标记），多组依次、每组删全部出现；
+   只给开始 → 删到文末；只给结尾 → 从文首删到结尾标记。屏蔽在截断之前执行，
+   避免先截断导致开始/结尾标记对不上 */
+function ruleApplyBlockList(text, blockList) {
+  let out = String(text || '');
+  for (const pair of blockList || []) {
+    const start = String((pair && pair.start) || '');
+    const end = String((pair && pair.end) || '');
+    if (!start && !end) continue;
+    for (;;) {
+      if (start) {
+        const i = out.indexOf(start);
+        if (i < 0) break;
+        if (!end) {
+          out = out.slice(0, i);
+          break;
+        }
+        const j = out.indexOf(end, i + start.length);
+        if (j < 0) {
+          out = out.slice(0, i); // 结尾标记找不到：删到文末
+          break;
+        }
+        out = out.slice(0, i) + out.slice(j + end.length);
+      } else {
+        const j = out.indexOf(end);
+        if (j < 0) break;
+        out = out.slice(j + end.length);
+      }
+    }
+  }
+  return out;
+}
+
+/* 显示字符数：按字符（码点）截断 */
+function ruleTruncateChars(text, n) {
+  const arr = Array.from(String(text || ''));
+  return arr.length <= n ? String(text || '') : arr.slice(0, n).join('');
+}
+
+async function renderRuleQuery(db, mb) {
+  const tz = await getSetting(db, 'mailTime', 'original');
+  const rules = (await db.prepare('SELECT * FROM rules WHERE status = 1 ORDER BY id ASC').all()).results || [];
+  if (!rules.length) return htmlResponse('<div class="wrap"><div class="empty">暂无启用规则</div></div>');
+  const sections = [];
+  for (const rule of rules) {
+    // ① 启用状态：status != 1 的规则不进链（SQL 已过滤）② 搜索范围：最近 X 封收件
+    const scope = Math.max(1, Math.min(1000, parseInt(rule.search_scope, 10) || 5));
+    const rows =
+      (await db
+        .prepare(
+          'SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails WHERE to_addr = ? ORDER BY received_at DESC, id DESC LIMIT ?'
+        )
+        .bind(mb.address, scope)
+        .all()).results || [];
+    // ③ 匹配判定 → ④ 显示数量（命中里取最新 Y 封，新→旧）
+    const matched = rows.filter((r) => ruleMatchMail(rule, r));
+    const count = Math.max(1, Math.min(1000, parseInt(rule.show_count, 10) || 1));
+    const shown = matched.slice(0, count);
+    if (!shown.length) continue;
+    // ⑤ 显示方式 → ⑥ 屏蔽清单（仅纯文本）→ ⑦ 显示字符数（仅纯文本）
+    const chars = Math.max(1, Math.min(100000, parseInt(rule.show_chars, 10) || 500));
+    const blocks = ruleParseBlockList(rule.block_list);
+    let inner = '';
+    for (const mail of shown) {
+      const meta = fmtPubPlainTime(mail.received_at, tz) + (mail.from_addr ? '　' + mail.from_addr : '') + (mail.subject ? '　' + mail.subject : '');
+      inner += '<div style="margin-top:12px"><div class="sub">' + escapeHtml(meta) + '</div>';
+      if (rule.show_mode === 'html') {
+        const html = recvRealHtml(mail) || '<pre>' + escapeHtml(mail.body_text || '') + '</pre>';
+        inner += '<iframe class="frame" style="height:60vh" sandbox="" srcdoc="' + escapeHtml(html) + '"></iframe>';
+      } else {
+        const text = ruleTruncateChars(ruleApplyBlockList(toCleanText(mail), blocks), chars);
+        inner += '<pre style="margin-top:6px;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.7">' + escapeHtml(text) + '</pre>';
+      }
+      inner += '</div>';
+    }
+    sections.push('<section><div class="pub-list-head">' + escapeHtml(rule.name) + '</div>' + inner + '</section>');
+  }
+  if (!sections.length) return htmlResponse('<div class="wrap"><div class="empty">暂无匹配内容</div></div>');
+  return htmlResponse('<div class="wrap">' + sections.join('') + '</div>');
+}
+
 async function renderPublicMailbox(db, code, mailId) {
-  const mb = await db.prepare('SELECT id, address FROM mailboxes WHERE query_code = ?').bind(code).first();
+  const mb = await db.prepare('SELECT id, address, rule FROM mailboxes WHERE query_code = ?').bind(code).first();
   const plain = (await getSetting(db, 'pubPlain', '0')) === '1';
   if (!mb) {
     return plain ? plainTextResponse('查询码不存在或已失效', 404) : htmlResponse('<div class="wrap"><div class="empty">查询码不存在或已失效</div></div>', 404);
   }
+  // 规则邮箱：查询码邮件查看只走规则执行链，旧查看方式清除掉（?m= 等历史浏览参数不再适用）
+  if (mb.rule) return renderRuleQuery(db, mb);
   const tz = await getSetting(db, 'mailTime', 'original');
   // 显示封数：系统设置「公开查信页」可调（1-1000，默认 200）
   let pubList = parseInt(await getSetting(db, 'pubListCount', '200'), 10) || 200;
