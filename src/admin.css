@@ -335,6 +335,17 @@ td:last-child, th:last-child { text-align: right; }
 /* ===== 添加时间列（邮箱表 / 域名表共用） ===== */
 .c-time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 
+/* ===== 居中列（状态 / 活动状态 / 启用状态 / 邮件路由开关 / 添加时间 / 操作，
+   表头与数据行统一居中；覆盖 td:last-child 右对齐规则） ===== */
+th.col-c, td.col-c, th.col-c:last-child, td.col-c:last-child { text-align: center; }
+td.col-c .switch { margin-left: auto; margin-right: auto; }
+
+/* ===== 规则弹窗：输入框前文字标签（名称 / 发件人 / 收件人 / 正文） ===== */
+.ru-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+#ru-single-wrap .ru-row:first-child { margin-top: 0; }
+.ru-lab { flex-shrink: 0; width: 52px; text-align: right; font-size: 13px; color: var(--text-2); }
+#ru-single-wrap .ru-row .field { flex: 1; min-width: 0; margin-top: 0; }
+
 /* ===== 删除提示里的锚点：跳转到「规则邮箱」定位该邮箱 ===== */
 .jump-link {
   color: var(--primary); font-weight: 600; cursor: pointer;

@@ -352,9 +352,9 @@ function renderMailboxes(items){
       '<td>' + esc(it.address) + '</td>' +
       '<td>' + (it.query_code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(it.query_code) + '" target="_blank" title="点击打开公开查询页">' + esc(it.query_code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
       '<td>' + it.cnt + '</td>' +
-      '<td><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
-      '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
-      '<td><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '"><span class="i">✏️</span>编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '"><span class="i">' + (S.mbScope === 'rule' ? '📤' : '🗑') + '</span>' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
+      '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
+      '<td class="col-c"><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '"><span class="i">✏️</span>编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '"><span class="i">' + (S.mbScope === 'rule' ? '📤' : '🗑') + '</span>' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
       '</tr>';
   }
   $('mb-tbody').innerHTML = html;
@@ -618,9 +618,9 @@ function renderRules(items){
       '<td>' + esc(ruleVal(it.sender)) + '</td>' +
       '<td>' + esc(ruleVal(it.recipient)) + '</td>' +
       '<td>' + esc(ruleVal(it.body)) + '</td>' +
-      '<td><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
-      '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
-      '<td><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '"><span class="i">✏️</span>编辑</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则"><span class="i">🗑</span>删除</button></div></td>' +
+      '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
+      '<td class="col-c"><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '"><span class="i">✏️</span>编辑</button><button class="act ru-exp" data-id="' + it.id + '" title="导出该规则"><span class="i">📄</span>导出</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
   $('ru-tbody').innerHTML = html;
@@ -657,6 +657,10 @@ function renderRules(items){
   for (var e2 = 0; e2 < edits.length; e2++) {
     edits[e2].addEventListener('click', function(){ openRuEdit(Number(this.getAttribute('data-id'))); });
   }
+  var exps = document.querySelectorAll('#ru-tbody .ru-exp');
+  for (var x2 = 0; x2 < exps.length; x2++) {
+    exps[x2].addEventListener('click', function(){ openRuExportList([S.ruIndex[Number(this.getAttribute('data-id'))]].filter(Boolean), '行内导出'); });
+  }
   var dels = document.querySelectorAll('#ru-tbody .ru-del');
   for (var d2 = 0; d2 < dels.length; d2++) {
     dels[d2].addEventListener('click', function(){ deleteRules([Number(this.getAttribute('data-id'))]); });
@@ -680,10 +684,15 @@ function openRuAdd(){
   $('ru-recipient').value = '';
   $('ru-body').value = '';
   var mr = document.querySelectorAll('input[name="ru-match"]');
-  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === 'contains');
+  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === 'equal');
   $('ru-batch-text').value = '';
   $('ru-batch-result').innerHTML = '';
   $('ru-batch-file-name').textContent = '';
+  var rs = document.querySelectorAll('input[name="ru-sep"]');
+  for (var q = 0; q < rs.length; q++) rs[q].checked = (rs[q].value === 'tab');
+  $('ru-sep-custom').value = '';
+  $('ru-sep-custom').style.display = 'none';
+  updateRuBatchHint();
   $('ru-status').checked = true;
   openMask('mask-ru');
 }
@@ -705,28 +714,64 @@ function openRuEdit(id){
   openMask('mask-ru');
 }
 
-// 解析批量/导入文本：每行 规则名称⇥发件人⇥收件人⇥正文⇥匹配方式（Tab 分隔）
-function parseRuleLines(text){
+// 解析批量/导入文本：每行 规则名称<分隔符>发件人<分隔符>收件人<分隔符>正文<分隔符>匹配方式（默认 Tab 分隔）
+// 空字段写 - 或直接留空都算空；匹配方式留空默认等值
+function ruSepChar(){
+  var sel = document.querySelector('input[name="ru-sep"]:checked');
+  var v = sel ? sel.value : 'tab';
+  if (v === 'comma') return ',';
+  if (v === 'semicolon') return ';';
+  if (v === 'custom') return $('ru-sep-custom').value;
+  return '\t';
+}
+
+function ruEmpty(v){
+  v = (v == null ? '' : String(v)).trim();
+  return (v === '' || v === '-') ? '' : v;
+}
+
+function parseRuleLines(text, sep){
+  sep = sep || '\t';
   var lines = String(text || '').split(/\r?\n/);
   var items = [];
   for (var i = 0; i < lines.length; i++) {
-    var line = lines[i].replace(/\t+$/, ''); // 去掉行尾多余 Tab，避免尾部空字段误拆
-    if (!line.trim()) continue;
-    var p = line.split('\t');
+    var trimmed = lines[i];
+    // 去掉行尾多余分隔符，避免尾部空字段误拆
+    while (sep && trimmed.length >= sep.length && trimmed.slice(-sep.length) === sep) trimmed = trimmed.slice(0, -sep.length);
+    if (!trimmed.trim()) continue;
+    var p = trimmed.split(sep);
     items.push({
       name: (p[0] || '').trim(),
-      sender: (p[1] || '').trim(),
-      recipient: (p[2] || '').trim(),
-      body: (p[3] || '').trim(),
-      match_type: (p[4] || '').trim(),
+      sender: ruEmpty(p[1]),
+      recipient: ruEmpty(p[2]),
+      body: ruEmpty(p[3]),
+      match_type: (p[4] || '').trim() || 'equal', // 留空默认等值
       line: lines[i]
     });
   }
   return items;
 }
 
+// 批量输入框占位提示：随所选分隔符实时变化
+function updateRuBatchHint(){
+  var ta = $('ru-batch-text');
+  if (!ta) return;
+  var sep = ruSepChar();
+  var s = sep === '\t' ? '⇥' : (sep || '<分隔符>');
+  ta.placeholder = '每行一条规则，字段用「' + s + '」分隔：\n' +
+    '规则名称' + s + '发件人' + s + '收件人' + s + '正文' + s + '匹配方式\n' +
+    '匹配方式填：包含 或 等值（留空默认等值）\n' +
+    '发件人/收件人/正文为空：写 - 或直接留空\n' +
+    '正文多关键词用 | 分隔\n' +
+    '示例：\n' +
+    '注册确认' + s + 'noreply@example.com' + s + '-' + s + '激活|验证' + s + '等值';
+}
+
 async function saveBatchRules(text, resultEl){
-  var items = parseRuleLines(text);
+  var sep = ruSepChar();
+  if (!sep) { toast('请填写自定义分隔符'); return; }
+  if (sep === '|') { toast('分隔符不能用 |（正文内部用 | 分隔多关键词）'); return; }
+  var items = parseRuleLines(text, sep);
   if (!items.length) { toast('请先输入或导入要添加的规则'); return; }
   var status = $('ru-status').checked ? 1 : 0;
   for (var k = 0; k < items.length; k++) items[k].status = status;
@@ -784,19 +829,24 @@ async function deleteRules(ids){
   } catch (e) {}
 }
 
-/* ---------- 批量导出规则（自定分隔符，默认 Tab） ---------- */
-function openRuExport(){
-  var ids = Object.keys(S.ruSel).map(Number);
-  // 有勾选导出勾选的，否则导出当前列表（含搜索过滤）
-  var list = ids.length ? ids.map(function(id){ return S.ruIndex[id]; }).filter(Boolean) : S.ruItems;
+/* ---------- 导出规则（多选导出 / 行内导出，自定分隔符，默认 Tab） ---------- */
+function openRuExportList(list, label){
   if (!list.length) { toast('没有可导出的规则'); return; }
   S.ruExportList = list;
   var radios = document.querySelectorAll('input[name="rexp-sep"]');
   for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === 'tab');
   $('rexp-custom').value = '';
   $('rexp-custom').style.display = 'none';
-  $('rexp-count').textContent = '将导出 ' + list.length + ' 条规则（' + (ids.length ? '选中的' : '当前列表全部') + '）';
+  $('rexp-title').textContent = list.length > 1 ? '批量导出规则' : '导出规则';
+  $('rexp-count').textContent = '将导出 ' + list.length + ' 条规则（' + label + '）';
   openMask('mask-rexp');
+}
+
+function openRuExport(){
+  var ids = Object.keys(S.ruSel).map(Number);
+  if (!ids.length) { toast('请先勾选要导出的规则（支持多选导出）'); return; }
+  var list = ids.map(function(id){ return S.ruIndex[id]; }).filter(Boolean);
+  openRuExportList(list, '勾选的');
 }
 
 function rexpSepChar(){
@@ -817,7 +867,7 @@ function doExportRules(){
   var lines = [];
   for (var i = 0; i < list.length; i++) {
     var it = list[i];
-    lines.push([it.name, it.sender, it.recipient, it.body, it.match_type === 'equal' ? '等值' : '包含'].join(sep));
+    lines.push([it.name, ruleVal(it.sender), ruleVal(it.recipient), ruleVal(it.body), it.match_type === 'equal' ? '等值' : '包含'].join(sep));
   }
   var t = new Date();
   var pad = function(n){ return (n < 10 ? '0' : '') + n; };
@@ -944,7 +994,7 @@ function renderEmails(items){
         '</div>' +
       '</div></td>' +
       '<td class="mail-time">' + fmtTime(it.received_at) + '</td>' +
-      '<td><div class="row-actions"><button class="act danger em-del" data-id="' + it.id + '" title="删除这封邮件"><span class="i">🗑</span>删除</button></div></td>' +
+      '<td class="col-c"><div class="row-actions"><button class="act danger em-del" data-id="' + it.id + '" title="删除这封邮件"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
   $('em-tbody').innerHTML = html;
@@ -1113,11 +1163,11 @@ function renderDomainTable(){
       '<td><input type="checkbox" class="checkbox dm-check" data-id="' + it.id + '"' + (S.dmSel[it.id] ? ' checked' : '') + '></td>' +
       '<td style="font-weight:600">' + esc(it.domain) + '</td>' +
       '<td>' + ns + '</td>' +
-      '<td>' + tag + '</td>' +
-      '<td><div class="switch' + (it.status ? ' on' : '') + dis + '" data-act="status" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
-      '<td><div class="switch' + (it.route_status ? ' on' : '') + dis + '" data-act="route" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
-      '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
-      '<td><div class="row-actions"><button class="act danger dm-del" data-id="' + it.id + '" data-domain="' + esc(it.domain) + '"><span class="i">🗑</span>删除</button></div></td>' +
+      '<td class="col-c">' + tag + '</td>' +
+      '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + dis + '" data-act="status" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
+      '<td class="col-c"><div class="switch' + (it.route_status ? ' on' : '') + dis + '" data-act="route" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
+      '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
+      '<td class="col-c"><div class="row-actions"><button class="act danger dm-del" data-id="' + it.id + '" data-domain="' + esc(it.domain) + '"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
   $('dm-tbody').innerHTML = html;
@@ -1584,13 +1634,21 @@ function bind(){
     ruModes[rm].addEventListener('change', function(){ setRuMode(this.value); });
   }
   $('ru-batch-file-btn').addEventListener('click', function(){ $('ru-batch-file').click(); });
+  var ruSeps = document.querySelectorAll('input[name="ru-sep"]');
+  for (var rsk = 0; rsk < ruSeps.length; rsk++) {
+    ruSeps[rsk].addEventListener('change', function(){
+      $('ru-sep-custom').style.display = this.value === 'custom' ? '' : 'none';
+      updateRuBatchHint();
+    });
+  }
+  $('ru-sep-custom').addEventListener('input', updateRuBatchHint);
   $('ru-batch-file').addEventListener('change', function(){
     var f = this.files && this.files[0];
     if (!f) return;
     var reader = new FileReader();
     reader.onload = function(){
       $('ru-batch-text').value = String(reader.result || '');
-      $('ru-batch-file-name').textContent = f.name + '（' + parseRuleLines(reader.result).length + ' 行）';
+      $('ru-batch-file-name').textContent = f.name + '（' + parseRuleLines(reader.result, ruSepChar()).length + ' 行）';
     };
     reader.readAsText(f, 'utf-8');
   });
