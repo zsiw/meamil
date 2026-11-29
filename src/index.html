@@ -213,6 +213,8 @@
                   <th>发件人匹配</th>
                   <th>收件人匹配</th>
                   <th>正文匹配</th>
+                  <th>状态</th>
+                  <th>添加时间</th>
                   <th style="text-align:right">操作</th>
                 </tr>
               </thead>
@@ -616,7 +618,6 @@
       <div class="radio-line" id="ru-mode-row">
         <label><input type="radio" name="ru-mode" value="single" checked> 单个添加</label>
         <label><input type="radio" name="ru-mode" value="batch"> 批量添加</label>
-        <label><input type="radio" name="ru-mode" value="import"> 导入</label>
       </div>
       <div id="ru-single-wrap">
         <input class="field" id="ru-name" placeholder="规则名称（必填，不可与已有重名）">
@@ -631,16 +632,16 @@
       </div>
       <div id="ru-batch-wrap" style="display:none">
         <textarea class="ta" id="ru-batch-text" rows="8" placeholder="每行一条规则，字段用 Tab 分隔：&#10;规则名称⇥发件人⇥收件人⇥正文⇥匹配方式&#10;匹配方式填：包含 或 等值（留空默认包含）&#10;正文多关键词用 | 分隔&#10;示例：&#10;注册确认⇥noreply@example.com⇥⇥激活|验证⇥包含"></textarea>
-        <div class="hint">格式：规则名称⇥发件人⇥收件人⇥正文⇥匹配方式（Tab 分隔）。发件人/收件人/正文可留空（用 - 表示），但至少填一项。</div>
+        <div class="hint">格式：规则名称⇥发件人⇥收件人⇥正文⇥匹配方式（Tab 分隔）。发件人/收件人/正文可留空（显示 -），但至少填一项。</div>
+        <div style="display:flex;gap:10px;align-items:center;margin:10px 0">
+          <button class="btn btn-ghost" id="ru-batch-file-btn" type="button">📄 导入文件</button>
+          <input type="file" id="ru-batch-file" accept=".txt,.csv" style="display:none">
+          <span class="hint" id="ru-batch-file-name" style="margin:0"></span>
+        </div>
         <div id="ru-batch-result"></div>
       </div>
-      <div id="ru-import-wrap" style="display:none">
-        <button class="btn btn-ghost" id="ru-import-btn" type="button">📄 选择文件导入</button>
-        <input type="file" id="ru-import-file" accept=".txt,.csv" style="display:none">
-        <div class="hint" id="ru-import-name" style="margin-top:8px"></div>
-        <textarea class="ta" id="ru-import-text" rows="8" style="display:none"></textarea>
-        <div class="hint">支持 .txt / .csv，每行一条规则，字段用 Tab 分隔：规则名称⇥发件人⇥收件人⇥正文⇥匹配方式。导入前可预览/编辑。</div>
-        <div id="ru-import-result"></div>
+      <div class="radio-line" style="margin-top:12px">
+        <label><input type="checkbox" id="ru-status" checked> 启用状态</label>
       </div>
     </div>
     <div class="modal-foot">

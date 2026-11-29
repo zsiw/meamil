@@ -252,12 +252,12 @@ input[type="radio"] { width: 15px; height: 15px; }
 
 /* ===== 表格 ===== */
 /* 列表页占满内容区高度：面板四边贴齐 content，仅数据行区内部滚动 */
-#page-mailboxes, #page-emails, #page-domains { height: 100%; display: flex; flex-direction: column; }
-#page-mailboxes > .panel, #page-emails > .panel, #page-domains > .panel {
+#page-mailboxes, #page-emails, #page-domains, #page-rules { height: 100%; display: flex; flex-direction: column; }
+#page-mailboxes > .panel, #page-emails > .panel, #page-domains > .panel, #page-rules > .panel {
   flex: 1; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0;
 }
-#page-mailboxes .toolbar, #page-emails .toolbar, #page-domains .toolbar,
-#page-mailboxes .pager, #page-emails .pager, #page-domains .pager { flex-shrink: 0; }
+#page-mailboxes .toolbar, #page-emails .toolbar, #page-domains .toolbar, #page-rules .toolbar,
+#page-mailboxes .pager, #page-emails .pager, #page-domains .pager, #page-rules .pager { flex-shrink: 0; }
 /* 数据行滚动区（soybean-admin 数据行 Table Body / Tbody 样式）：
    面板与表头固定不动，撑满剩余高度，数据行超出时在表格体内滚动；
    表头+数据行整体包一圈圆角细边框（分页不在框内） */

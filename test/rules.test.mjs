@@ -185,6 +185,24 @@ async function main() {
   list = await call(worker, env, '/api/rules', { headers: H(cookie) });
   eq(list.body.items.length, ids.length - 2, 'DELETE 后剩余数量正确');
 
+  // 11) 状态：默认启用 + 仅传 status 切停/切回
+  r = await call(worker, env, '/api/rules', { method: 'POST', body: { name: '状态规则', sender: 's@x.com' }, headers: H(cookie) });
+  eq(r.body.ok, true, '状态规则添加 ok');
+  list = await call(worker, env, '/api/rules?q=状态规则', { headers: H(cookie) });
+  eq(list.body.items[0].status, 1, '默认状态=1 启用');
+  const sid = list.body.items[0].id;
+  r = await call(worker, env, '/api/rules/' + sid, { method: 'PUT', body: { status: 0 }, headers: H(cookie) });
+  eq(r.body.ok, true, '状态切换 ok');
+  list = await call(worker, env, '/api/rules?q=状态规则', { headers: H(cookie) });
+  eq(list.body.items[0].status, 0, '切停后 status=0');
+  await call(worker, env, '/api/rules/' + sid, { method: 'PUT', body: { status: 1 }, headers: H(cookie) });
+  list = await call(worker, env, '/api/rules?q=状态规则', { headers: H(cookie) });
+  eq(list.body.items[0].status, 1, '再切回 status=1');
+  // 带 status 的全量修改也保留状态
+  await call(worker, env, '/api/rules/' + sid, { method: 'PUT', body: { name: '状态规则', sender: 's@x.com', status: 0 }, headers: H(cookie) });
+  list = await call(worker, env, '/api/rules?q=状态规则', { headers: H(cookie) });
+  eq(list.body.items[0].status, 0, '全量修改携带 status=0 生效');
+
   console.log('通过 ' + passed + ' 项断言，全部通过 ✅');
   if (failures.length) {
     console.error('失败 ' + failures.length + ' 项');

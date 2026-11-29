@@ -607,7 +607,7 @@ async function loadRules(){
 
 function renderRules(items){
   var html = '';
-  if (!items.length) html = '<tr><td colspan="6"><div class="empty">暂无规则</div></td></tr>';
+  if (!items.length) html = '<tr><td colspan="8"><div class="empty">暂无规则</div></td></tr>';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var checked = S.ruSel[it.id] ? ' checked' : '';
@@ -618,6 +618,8 @@ function renderRules(items){
       '<td>' + esc(ruleVal(it.sender)) + '</td>' +
       '<td>' + esc(ruleVal(it.recipient)) + '</td>' +
       '<td>' + esc(ruleVal(it.body)) + '</td>' +
+      '<td><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
       '<td><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '"><span class="i">✏️</span>编辑</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
@@ -628,6 +630,27 @@ function renderRules(items){
     checks[c].addEventListener('change', function(){
       var id = Number(this.getAttribute('data-id'));
       if (this.checked) S.ruSel[id] = true; else delete S.ruSel[id];
+    });
+  }
+  var switches = document.querySelectorAll('#ru-tbody .switch');
+  for (var s = 0; s < switches.length; s++) {
+    switches[s].addEventListener('click', async function(){
+      if (this.classList.contains('busy')) return;
+      var el = this;
+      var id = Number(el.getAttribute('data-id'));
+      var st = el.getAttribute('data-status') === '1' ? 0 : 1;
+      // 乐观更新：先翻开关（体感即时），失败再回滚
+      el.setAttribute('data-status', String(st));
+      el.classList.toggle('on', st === 1);
+      el.classList.add('busy');
+      try {
+        await api('/api/rules/' + id, { method: 'PUT', body: { status: st } });
+      } catch (e) {
+        el.setAttribute('data-status', st ? '0' : '1');
+        el.classList.toggle('on', st !== 1);
+      }
+      el.classList.remove('busy');
+      loadRules();
     });
   }
   var edits = document.querySelectorAll('#ru-tbody .ru-edit');
@@ -643,7 +666,6 @@ function renderRules(items){
 function setRuMode(mode){
   $('ru-single-wrap').style.display = mode === 'single' ? '' : 'none';
   $('ru-batch-wrap').style.display = mode === 'batch' ? '' : 'none';
-  $('ru-import-wrap').style.display = mode === 'import' ? '' : 'none';
 }
 
 function openRuAdd(){
@@ -661,10 +683,8 @@ function openRuAdd(){
   for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === 'contains');
   $('ru-batch-text').value = '';
   $('ru-batch-result').innerHTML = '';
-  $('ru-import-text').value = '';
-  $('ru-import-text').style.display = 'none';
-  $('ru-import-name').textContent = '';
-  $('ru-import-result').innerHTML = '';
+  $('ru-batch-file-name').textContent = '';
+  $('ru-status').checked = true;
   openMask('mask-ru');
 }
 
@@ -681,6 +701,7 @@ function openRuEdit(id){
   $('ru-body').value = it.body || '';
   var mr = document.querySelectorAll('input[name="ru-match"]');
   for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === (it.match_type === 'equal' ? 'equal' : 'contains'));
+  $('ru-status').checked = !!it.status;
   openMask('mask-ru');
 }
 
@@ -707,6 +728,8 @@ function parseRuleLines(text){
 async function saveBatchRules(text, resultEl){
   var items = parseRuleLines(text);
   if (!items.length) { toast('请先输入或导入要添加的规则'); return; }
+  var status = $('ru-status').checked ? 1 : 0;
+  for (var k = 0; k < items.length; k++) items[k].status = status;
   $('ru-modal-save').disabled = true;
   try {
     var r = await api('/api/rules', { method: 'POST', body: { items: items } });
@@ -729,19 +752,19 @@ async function saveRule(){
   var modeEl = document.querySelector('input[name="ru-mode"]:checked');
   var mode = modeEl ? modeEl.value : 'single';
   if (!S.editingRuId && mode === 'batch') return saveBatchRules($('ru-batch-text').value, $('ru-batch-result'));
-  if (!S.editingRuId && mode === 'import') return saveBatchRules($('ru-import-text').value, $('ru-import-result'));
   var name = $('ru-name').value.trim();
   var sender = $('ru-sender').value.trim();
   var recipient = $('ru-recipient').value.trim();
   var body = $('ru-body').value.trim();
   var matchEl = document.querySelector('input[name="ru-match"]:checked');
   var match_type = matchEl ? matchEl.value : 'contains';
+  var status = $('ru-status').checked ? 1 : 0;
   try {
     if (S.editingRuId) {
-      await api('/api/rules/' + S.editingRuId, { method: 'PUT', body: { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type } });
+      await api('/api/rules/' + S.editingRuId, { method: 'PUT', body: { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status } });
       toast('保存成功');
     } else {
-      await api('/api/rules', { method: 'POST', body: { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type } });
+      await api('/api/rules', { method: 'POST', body: { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status } });
       toast('添加成功');
     }
     closeMask('mask-ru');
@@ -1560,15 +1583,14 @@ function bind(){
   for (var rm = 0; rm < ruModes.length; rm++) {
     ruModes[rm].addEventListener('change', function(){ setRuMode(this.value); });
   }
-  $('ru-import-btn').addEventListener('click', function(){ $('ru-import-file').click(); });
-  $('ru-import-file').addEventListener('change', function(){
+  $('ru-batch-file-btn').addEventListener('click', function(){ $('ru-batch-file').click(); });
+  $('ru-batch-file').addEventListener('change', function(){
     var f = this.files && this.files[0];
     if (!f) return;
     var reader = new FileReader();
     reader.onload = function(){
-      $('ru-import-text').value = String(reader.result || '');
-      $('ru-import-text').style.display = '';
-      $('ru-import-name').textContent = f.name + '（' + parseRuleLines(reader.result).length + ' 行）';
+      $('ru-batch-text').value = String(reader.result || '');
+      $('ru-batch-file-name').textContent = f.name + '（' + parseRuleLines(reader.result).length + ' 行）';
     };
     reader.readAsText(f, 'utf-8');
   });

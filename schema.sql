@@ -27,6 +27,17 @@ CREATE TABLE IF NOT EXISTS mailboxes (
   rule       INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS rules (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  sender     TEXT DEFAULT '',
+  recipient  TEXT DEFAULT '',
+  body       TEXT DEFAULT '',
+  match_type TEXT DEFAULT 'contains',
+  status     INTEGER DEFAULT 1,
+  created_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS emails (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   mailbox     TEXT,
@@ -69,6 +80,13 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   rule       归属标识（1/0）：1 = 「规则邮箱」。单向包含——规则邮箱属于全部邮箱，
 --              但全部邮箱里的普通邮箱不会出现在「规则邮箱」列表。
 --              从「规则邮箱」页新建时写 1，从「全部邮箱」页新建时写 0（默认）。
+-- rules 表字段说明（「规则管理」）：
+--   name       规则名称（必填，不可重名）
+--   sender     发件人匹配（邮箱地址关键字）
+--   recipient  收件人匹配（邮箱地址关键字）
+--   body       正文匹配（多关键词用 | 分隔）
+--   match_type 匹配方式：contains（包含，默认）/ equal（等值）
+--   status     启用状态（1/0，滑动开关）
 -- domains 表字段说明：
 --   status       启用状态（1/0，域名活动后才能开启）
 --   nameservers  Cloudflare 名称服务器（换行分隔，通常两条）

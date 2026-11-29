@@ -257,7 +257,7 @@ async function initDB(db) {
       'CREATE TABLE IF NOT EXISTS mailboxes (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT)'
     ),
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', created_at TEXT)'
+      'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT)'
     ),
     db.prepare(
       'CREATE TABLE IF NOT EXISTS emails (id INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT, from_name TEXT, from_addr TEXT, to_addr TEXT, subject TEXT, preview TEXT, body_html TEXT, body_text TEXT, received_at TEXT)'
@@ -311,6 +311,13 @@ async function initDB(db) {
       await db.prepare('ALTER TABLE mailboxes ADD COLUMN rule INTEGER DEFAULT 0').run();
     } catch (e) {}
     await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '4').run();
+  }
+  if (schemaVer < 5) {
+    // 规则表补充 status（启用/停用滑动开关）；新建库已含此列，ALTER 失败则忽略
+    try {
+      await db.prepare('ALTER TABLE rules ADD COLUMN status INTEGER DEFAULT 1').run();
+    } catch (e) {}
+    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '5').run();
   }
   // 该索引依赖 query_code 列，必须在上方 ALTER 之后创建（IF NOT EXISTS 幂等）
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_mailboxes_code ON mailboxes (query_code)').run();
@@ -798,9 +805,10 @@ function normalizeRule(input, base) {
   const body = pick('body', '').trim();
   let mt = pick('match_type', base ? base.match_type : 'contains').trim();
   mt = mt === 'equal' || mt === '等值' ? 'equal' : 'contains';
+  const status = input.status !== undefined ? (input.status ? 1 : 0) : base ? (base.status ? 1 : 0) : 1;
   if (!name) return { error: '规则名称不能为空' };
   if (!sender && !recipient && !body) return { error: '发件人、收件人、正文至少填写一项' };
-  return { name, sender, recipient, body, match_type: mt };
+  return { name, sender, recipient, body, match_type: mt, status };
 }
 
 /* 批量添加规则：逐行校验，重名跳过，失败行回传明细 */
@@ -829,8 +837,8 @@ async function addRulesBatch(db, items) {
     }
     seen.add(r.name);
     await db
-      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, created_at) VALUES (?,?,?,?,?,?)')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, nowISO())
+      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, status, created_at) VALUES (?,?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO())
       .run();
     added++;
     results.push({ line, ok: true });
@@ -1065,7 +1073,7 @@ async function handleApi(request, env, url) {
   /* 规则管理 */
   if (path === '/api/rules' && method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
-    let sql = 'SELECT id, name, sender, recipient, body, match_type, created_at FROM rules WHERE 1=1';
+    let sql = 'SELECT id, name, sender, recipient, body, match_type, status, created_at FROM rules WHERE 1=1';
     const binds = [];
     if (q) {
       sql += ' AND (LOWER(name) LIKE ? OR LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ?)';
@@ -1087,8 +1095,8 @@ async function handleApi(request, env, url) {
     const dup = await db.prepare('SELECT id FROM rules WHERE name = ?').bind(r.name).first();
     if (dup) return json({ error: '规则名称已存在' }, 400);
     await db
-      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, created_at) VALUES (?,?,?,?,?,?)')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, nowISO())
+      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, status, created_at) VALUES (?,?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO())
       .run();
     await logActivity(db, 'rule', '新增规则 ' + r.name);
     return json({ ok: true });
@@ -1099,13 +1107,20 @@ async function handleApi(request, env, url) {
     const body = await readBody(request);
     const old = await db.prepare('SELECT * FROM rules WHERE id = ?').bind(id).first();
     if (!old) return json({ error: '规则不存在' }, 404);
+    // 仅传 status（表格滑动开关）→ 只切状态，不校验/改写其它字段
+    if (body.status !== undefined && body.name === undefined && body.sender === undefined && body.recipient === undefined && body.body === undefined && body.match_type === undefined) {
+      const st = body.status ? 1 : 0;
+      await db.prepare('UPDATE rules SET status = ? WHERE id = ?').bind(st, id).run();
+      await logActivity(db, 'rule', (st ? '启用' : '停用') + '规则 ' + old.name);
+      return json({ ok: true });
+    }
     const r = normalizeRule(body, old);
     if (r.error) return json({ error: r.error }, 400);
     const dup = await db.prepare('SELECT id FROM rules WHERE name = ? AND id != ?').bind(r.name, id).first();
     if (dup) return json({ error: '规则名称已存在' }, 400);
     await db
-      .prepare('UPDATE rules SET name = ?, sender = ?, recipient = ?, body = ?, match_type = ? WHERE id = ?')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, id)
+      .prepare('UPDATE rules SET name = ?, sender = ?, recipient = ?, body = ?, match_type = ?, status = ? WHERE id = ?')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, id)
       .run();
     await logActivity(db, 'rule', '修改规则 ' + r.name);
     return json({ ok: true });
