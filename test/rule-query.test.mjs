@@ -100,23 +100,24 @@ async function main() {
     body: { address: 'rule1@example.com', rule: 1 },
     headers: H(cookie),
   });
-  const code1 = j(r).code;
-  ok(!!code1, '新建规则邮箱生成查询码');
-  let mbRow = sqlite.prepare('SELECT id, rule, query_code FROM mailboxes WHERE address = ?').get('rule1@example.com');
+  const code1 = j(r).rule_code; // 规则查询码（规则执行链查看）
+  const code1all = j(r).code; // 普通查询码（全部邮箱旧查看方式）
+  ok(!!code1 && !!code1all && code1 !== code1all, '新建规则邮箱自动生成双查询码（规则码 ≠ 普通码）');
+  let mbRow = sqlite.prepare('SELECT id, rule, query_code, rule_query_code FROM mailboxes WHERE address = ?').get('rule1@example.com');
   r = await call(worker, env, '/api/mailboxes', {
     method: 'DELETE',
     body: { ids: [mbRow.id], unrule: true },
     headers: H(cookie),
   });
   ok(j(r).ok, '移出规则邮箱 ok');
-  mbRow = sqlite.prepare('SELECT rule, query_code FROM mailboxes WHERE address = ?').get('rule1@example.com');
-  ok(mbRow.rule === 0 && mbRow.query_code === code1, '移出后 rule=0 且查询码不变');
+  mbRow = sqlite.prepare('SELECT rule, query_code, rule_query_code FROM mailboxes WHERE address = ?').get('rule1@example.com');
+  ok(mbRow.rule === 0 && mbRow.query_code === code1all && mbRow.rule_query_code === code1, '移出后 rule=0 且双查询码均不变');
   r = await call(worker, env, '/api/mailboxes', {
     method: 'POST',
     body: { address: 'rule1@example.com', rule: 1 },
     headers: H(cookie),
   });
-  ok(j(r).adopted === true && j(r).code === code1, '再加入规则邮箱沿用同一查询码');
+  ok(j(r).adopted === true && j(r).code === code1all && j(r).rule_code === code1, '再加入规则邮箱沿用同一对查询码');
 
   // 第二个规则邮箱 + 一个普通邮箱（回归旧查看方式）
   r = await call(worker, env, '/api/mailboxes', {
@@ -124,7 +125,7 @@ async function main() {
     body: { address: 'rule2@example.com', rule: 1 },
     headers: H(cookie),
   });
-  const code2 = j(r).code;
+  const code2 = j(r).rule_code;
   r = await call(worker, env, '/api/mailboxes', {
     method: 'POST',
     body: { address: 'all1@example.com' },
@@ -187,11 +188,11 @@ async function main() {
     body: { address: 'rule3@example.com', rule: 1, rule_ids: [rid['数量规则']] },
     headers: H(cookie),
   });
-  const code3 = j(r).code;
+  const code3 = j(r).rule_code;
   const m3 = j(await call(worker, env, '/api/mailboxes?scope=rule&q=rule3', { headers: H(cookie) })).items[0];
   ok(m3.rules.length === 1 && m3.rules[0].name === '数量规则', '新建邮箱时绑定生效');
   r = await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'rule4@example.com', rule: 1 }, headers: H(cookie) });
-  const code4 = j(r).code;
+  const code4 = j(r).rule_code;
 
   // ===== 3) 规则邮箱查询码页：规则执行链 =====
   const page1 = (await call(worker, env, '/' + code1)).body;
@@ -204,7 +205,10 @@ async function main() {
   ok(page1.includes('一二三四') && !page1.includes('五六七八九十'), '显示字符数：纯文本截断到 4 字符');
   ok(page1.includes('iframe') && page1.includes('标题页'), '显示方式：HTML 邮件走 iframe 渲染');
   ok(page1.includes('这封包含验证字眼') && !page1.includes('这封无关紧要'), '匹配判定：正文多关键词 | 为或');
-  ok(!page1.includes('点击查看'), '旧查看方式（历史列表）对规则邮箱已清除');
+  ok(!page1.includes('点击查看'), '旧查看方式（历史列表）对规则查询码已清除');
+  // 双查询码互不干扰：同一邮箱的普通查询码仍走旧查看方式
+  const page1all = (await call(worker, env, '/' + code1all)).body;
+  ok(page1all.includes('点击查看'), '同一邮箱的普通查询码 → 旧查看方式（与规则码互不干扰）');
   ok(!page1.includes('未绑定规则'), '绑定：未关联的规则不参与查询码查看');
   const page3 = (await call(worker, env, '/' + code3)).body;
   ok(page3.includes('暂无匹配内容'), '有绑定但无匹配邮件 → 暂无匹配内容');

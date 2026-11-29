@@ -238,11 +238,43 @@ async function genQueryCode(db, prefix, seen) {
       if (fixed) return null;
       continue;
     }
-    const dup = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ?').bind(code).first();
+    const dup = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ? OR rule_query_code = ?').bind(code, code).first();
     if (!dup) return code;
     if (fixed) return null;
   }
   return null;
+}
+
+/* 查询码两列全局唯一：code 不能与任何行的 query_code / rule_query_code 重复。
+   exceptId + col：排除自身正在改写的那列旧值（另一列占用仍算冲突） */
+async function codeConflict(db, code, exceptId, col) {
+  const rows =
+    (await db.prepare('SELECT id, query_code, rule_query_code FROM mailboxes WHERE query_code = ? OR rule_query_code = ?').bind(code, code).all())
+      .results || [];
+  for (const row of rows) {
+    if (row.id === exceptId) {
+      if (col === 'query_code' ? row.rule_query_code === code : row.query_code === code) return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/* 规则查询码：显式指定则校验后写入；缺省时已存在保持不变（加回不换码），否则自动生成 */
+async function ensureRuleCode(db, mb, custom) {
+  if (custom) {
+    if (!/^[A-Za-z0-9_-]{4,32}$/.test(custom)) return { error: '规则查询码只能是字母/数字/_/-，4-32 位' };
+    if (RESERVED_CODES.has(custom.toLowerCase())) return { error: '查询码与系统保留路径冲突，请换一个' };
+    if (await codeConflict(db, custom, mb.id, 'rule_query_code')) return { error: '查询码已被占用' };
+    await db.prepare('UPDATE mailboxes SET rule_query_code = ? WHERE id = ?').bind(custom, mb.id).run();
+    return { code: custom };
+  }
+  if (mb.rule_query_code) return { code: mb.rule_query_code };
+  const code = await genQueryCode(db, '', new Set(mb.query_code ? [mb.query_code] : []));
+  if (!code) return { error: '查询码生成失败，请重试' };
+  await db.prepare('UPDATE mailboxes SET rule_query_code = ? WHERE id = ?').bind(code, mb.id).run();
+  return { code };
 }
 
 /* ---------------- 数据库初始化（自动建表 + 初始数据写入 D1） ---------------- */
@@ -336,6 +368,23 @@ async function initDB(db) {
       try { await db.prepare(sql).run(); } catch (e) {}
     }
     await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '6').run();
+  }
+  if (schemaVer < 7) {
+    // 双查询码：query_code = 「全部邮箱」旧查看方式用码；rule_query_code = 「规则邮箱」规则执行链用码，互不干扰。
+    // 既有规则邮箱回填规则查询码（原 query_code 保留不动，继续当全部邮箱查询码用）
+    try {
+      await db.prepare('ALTER TABLE mailboxes ADD COLUMN rule_query_code TEXT').run();
+    } catch (e) {}
+    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '7').run();
+    const need =
+      (await db.prepare("SELECT id FROM mailboxes WHERE rule = 1 AND (rule_query_code IS NULL OR rule_query_code = '')").all()).results || [];
+    const seenCodes = new Set();
+    for (const row of need) {
+      const c = await genQueryCode(db, '', seenCodes);
+      if (!c) continue;
+      seenCodes.add(c);
+      await db.prepare('UPDATE mailboxes SET rule_query_code = ? WHERE id = ?').bind(c, row.id).run();
+    }
   }
   // 该索引依赖 query_code 列，必须在上方 ALTER 之后创建（IF NOT EXISTS 幂等）
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_mailboxes_code ON mailboxes (query_code)').run();
@@ -731,7 +780,7 @@ async function addMailboxesBatch(db, body) {
     if (!dom) { fail('域名 ' + domain + ' 尚未添加，请先在「域名管理」中添加'); continue; }
     if (seenAddr.has(address)) { fail('与本批次前面的行重复'); continue; }
     seenAddr.add(address);
-    const exists = await db.prepare('SELECT id, query_code FROM mailboxes WHERE address = ?').bind(address).first();
+    const exists = await db.prepare('SELECT id, query_code, rule_query_code FROM mailboxes WHERE address = ?').bind(address).first();
     if (exists) {
       // 「规则邮箱」页重复添加 = 把已存在的邮箱纳入规则列表（「移出」清掉 flag 后可再加回，
       // 不会走进死胡同）；「全部邮箱」页仍按重复跳过。
@@ -739,33 +788,45 @@ async function addMailboxesBatch(db, body) {
         await db.prepare('UPDATE mailboxes SET rule = 1 WHERE id = ?').bind(exists.id).run();
         const batchIds = normalizeRuleIds(body.rule_ids);
         if (batchIds) await setMailboxRules(db, exists.id, batchIds);
+        const rc = await ensureRuleCode(db, exists, wantCode);
+        if (rc.error) { fail(rc.error); continue; }
         adopted++;
-        results.push({ line, address, ok: true, adopted: true, code: exists.query_code || '' });
+        results.push({ line, address, ok: true, adopted: true, code: exists.query_code || '', rule_code: rc.code || '' });
         continue;
       }
       skipped++;
       results.push({ line, address, ok: false, skipped: true, error: '邮箱已存在，跳过' });
       continue;
     }
+    // 自定义码按来源归属：规则邮箱页填的是规则查询码；全部邮箱页填的是普通查询码。
+    // 另一套查询码自动生成（两码全局唯一，互不占用）
     let code = '';
+    let ruleCode = '';
+    const primaryIsRule = !!body.rule;
     if (wantCode) {
       if (!/^[A-Za-z0-9_-]{4,32}$/.test(wantCode)) { fail('查询码只能是字母/数字/_/-，4-32 位'); continue; }
       if (RESERVED_CODES.has(wantCode.toLowerCase())) { fail('查询码与系统保留路径冲突，请换一个'); continue; }
       if (seenCode.has(wantCode)) { fail('查询码与本批次前面的行重复'); continue; }
-      const dup = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ?').bind(wantCode).first();
-      if (dup) { fail('查询码已被占用'); continue; }
-      code = wantCode;
-    } else {
+      if (await codeConflict(db, wantCode, 0, primaryIsRule ? 'rule_query_code' : 'query_code')) { fail('查询码已被占用'); continue; }
+      if (primaryIsRule) ruleCode = wantCode; else code = wantCode;
+    }
+    seenCode.add(wantCode || '');
+    if (!code) {
       code = await genQueryCode(db, '', seenCode);
       if (!code) { fail('查询码生成失败，请重试'); continue; }
     }
     seenCode.add(code);
+    if (primaryIsRule && !ruleCode) {
+      ruleCode = (await genQueryCode(db, '', seenCode)) || '';
+      if (!ruleCode) { fail('查询码生成失败，请重试'); continue; }
+      seenCode.add(ruleCode);
+    }
     await db
-      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule) VALUES (?,?,?,?,?)')
-      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code, body.rule ? 1 : 0)
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule, rule_query_code) VALUES (?,?,?,?,?,?)')
+      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code, body.rule ? 1 : 0, ruleCode || null)
       .run();
     added++;
-    results.push({ line, address, ok: true, code });
+    results.push({ line, address, ok: true, code, rule_code: ruleCode || '' });
   }
   await logActivity(db, 'mailbox', '批量添加邮箱 ' + added + ' 个' + (adopted ? '（纳入规则邮箱 ' + adopted + ' 个）' : ''));
   return json({ ok: true, added, adopted, skipped, total: items.length, results });
@@ -835,24 +896,39 @@ async function generateRandomMailboxes(db, body) {
       continue;
     }
     seenAddr.add(address);
-    const code = await genQueryCode(db, codePrefix, seenCode);
-    if (!code) {
+    // 查询码按来源归属：规则邮箱页生成的主码 = 规则查询码（带前缀），另一套普通查询码自动生成；
+    // 全部邮箱页反之。两码全局唯一，互不占用
+    const isRule = !!body.rule;
+    const mkErr = () => ({
+      address,
+      ok: false,
+      skipped: true,
+      error: codePrefix.length >= QUERY_CODE_LEN ? '查询码 ' + codePrefix + ' 已被占用' : '查询码生成失败',
+    });
+    const primary = await genQueryCode(db, codePrefix, seenCode);
+    if (!primary) {
       skipped++;
-      results.push({
-        address,
-        ok: false,
-        skipped: true,
-        error: codePrefix.length >= QUERY_CODE_LEN ? '查询码 ' + codePrefix + ' 已被占用' : '查询码生成失败',
-      });
+      results.push(mkErr());
       continue;
     }
-    seenCode.add(code);
+    seenCode.add(primary);
+    let code = isRule ? '' : primary;
+    let ruleCode = isRule ? primary : '';
+    if (isRule) {
+      code = (await genQueryCode(db, '', seenCode)) || '';
+      if (!code) {
+        skipped++;
+        results.push(mkErr());
+        continue;
+      }
+      seenCode.add(code);
+    }
     await db
-      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule) VALUES (?,?,?,?,?)')
-      .bind(address, status, nowISO(), code, body.rule ? 1 : 0)
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule, rule_query_code) VALUES (?,?,?,?,?,?)')
+      .bind(address, status, nowISO(), code, isRule ? 1 : 0, ruleCode || null)
       .run();
     added++;
-    results.push({ address, ok: true, code });
+    results.push({ address, ok: true, code, rule_code: ruleCode || '' });
   }
   await logActivity(
     db,
@@ -1039,7 +1115,7 @@ async function handleApi(request, env, url) {
     // scope=rule → 只看「规则邮箱」；不传或其它值 → 全部邮箱（含规则邮箱，单向包含）
     const scope = url.searchParams.get('scope') || '';
     let sql =
-      'SELECT m.id, m.address, m.query_code, m.status, m.created_at, m.rule, (SELECT COUNT(*) FROM emails e WHERE e.to_addr = m.address) AS cnt FROM mailboxes m WHERE 1=1';
+      'SELECT m.id, m.address, m.query_code, m.rule_query_code, m.status, m.created_at, m.rule, (SELECT COUNT(*) FROM emails e WHERE e.to_addr = m.address) AS cnt FROM mailboxes m WHERE 1=1';
     const binds = [];
     if (scope === 'rule') {
       sql += ' AND m.rule = 1';
@@ -1068,7 +1144,7 @@ async function handleApi(request, env, url) {
     const domain = address.split('@')[1];
     const dom = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(domain).first();
     if (!dom) return json({ error: '域名 ' + domain + ' 尚未添加，请先在「域名管理」中添加域名' }, 400);
-    const exists = await db.prepare('SELECT id, query_code FROM mailboxes WHERE address = ?').bind(address).first();
+    const exists = await db.prepare('SELECT id, query_code, rule_query_code FROM mailboxes WHERE address = ?').bind(address).first();
     if (exists) {
       // 「规则邮箱」页重复添加 = 把已存在的邮箱纳入规则列表（可从「规则邮箱」移出后再加回）；
       // 「全部邮箱」页仍按重复拒绝。
@@ -1076,30 +1152,45 @@ async function handleApi(request, env, url) {
         await db.prepare('UPDATE mailboxes SET rule = 1 WHERE id = ?').bind(exists.id).run();
         const adoptRuleIds = normalizeRuleIds(body.rule_ids);
         if (adoptRuleIds) await setMailboxRules(db, exists.id, adoptRuleIds);
+        const rc = await ensureRuleCode(db, exists, String(body.rule_query_code || '').trim());
+        if (rc.error) return json({ error: rc.error }, 400);
         await logActivity(db, 'mailbox', '加入规则邮箱 ' + address);
-        return json({ ok: true, adopted: true, code: exists.query_code || '' });
+        return json({ ok: true, adopted: true, code: exists.query_code || '', rule_code: rc.code || '' });
       }
       return json({ error: '该邮箱已存在' }, 400);
     }
+    // 双查询码：query_code = 全部邮箱（旧查看）用码；rule_query_code = 规则邮箱（规则执行链）用码。
+    // 未填的那套自动生成；两码全局唯一，互不占用
     let code = String(body.query_code || '').trim();
     if (code && !/^[A-Za-z0-9_-]{4,32}$/.test(code)) return json({ error: '查询码只能是字母/数字/_/-，4-32 位' }, 400);
     if (code && RESERVED_CODES.has(code.toLowerCase())) return json({ error: '查询码与系统保留路径冲突，请换一个' }, 400);
     if (code) {
-      const dup = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ?').bind(code).first();
-      if (dup) return json({ error: '查询码已被占用' }, 400);
+      if (await codeConflict(db, code, 0, 'query_code')) return json({ error: '查询码已被占用' }, 400);
     } else {
       code = await genQueryCode(db);
       if (!code) return json({ error: '查询码生成失败，请重试' }, 500);
     }
+    let ruleCode = '';
+    if (body.rule) {
+      ruleCode = String(body.rule_query_code || '').trim();
+      if (ruleCode) {
+        if (!/^[A-Za-z0-9_-]{4,32}$/.test(ruleCode)) return json({ error: '规则查询码只能是字母/数字/_/-，4-32 位' }, 400);
+        if (RESERVED_CODES.has(ruleCode.toLowerCase())) return json({ error: '查询码与系统保留路径冲突，请换一个' }, 400);
+        if (ruleCode === code || (await codeConflict(db, ruleCode, 0, 'rule_query_code'))) return json({ error: '查询码已被占用' }, 400);
+      } else {
+        ruleCode = (await genQueryCode(db, '', new Set([code]))) || '';
+        if (!ruleCode) return json({ error: '查询码生成失败，请重试' }, 500);
+      }
+    }
     await db
-      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule) VALUES (?,?,?,?,?)')
-      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code, body.rule ? 1 : 0)
+      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule, rule_query_code) VALUES (?,?,?,?,?,?)')
+      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code, body.rule ? 1 : 0, ruleCode || null)
       .run();
     const newMb = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
     const newRuleIds = normalizeRuleIds(body.rule_ids);
     if (newMb && newRuleIds) await setMailboxRules(db, newMb.id, newRuleIds);
-    await logActivity(db, 'mailbox', '新增邮箱 ' + address + '（查询码 ' + code + '）');
-    return json({ ok: true, code });
+    await logActivity(db, 'mailbox', '新增邮箱 ' + address + '（查询码 ' + code + (ruleCode ? '，规则查询码 ' + ruleCode : '') + '）');
+    return json({ ok: true, code, rule_code: ruleCode });
   }
 
   /* 随机生成邮箱（批量）：域名多选 + 随机数字前缀 + 自动生成 20 位查询码 */
@@ -1130,12 +1221,18 @@ async function handleApi(request, env, url) {
       const code = String(body.query_code || '').trim();
       if (code && !/^[A-Za-z0-9_-]{4,32}$/.test(code)) return json({ error: '查询码只能是字母/数字/_/-，4-32 位' }, 400);
       if (code && RESERVED_CODES.has(code.toLowerCase())) return json({ error: '查询码与系统保留路径冲突，请换一个' }, 400);
-      if (code) {
-        const dupCode = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ? AND id != ?').bind(code, id).first();
-        if (dupCode) return json({ error: '查询码已被占用' }, 400);
-      }
+      if (code && (await codeConflict(db, code, id, 'query_code'))) return json({ error: '查询码已被占用' }, 400);
       await db.prepare('UPDATE mailboxes SET query_code = ? WHERE id = ?').bind(code || null, id).run();
       await logActivity(db, 'mailbox', '修改邮箱 ' + mb.address + ' 查询码 → ' + (code || '无'));
+    }
+    // 规则查询码（规则邮箱查看用，与普通查询码两套互不干扰）
+    if (body.rule_query_code !== undefined) {
+      const rc = String(body.rule_query_code || '').trim();
+      if (rc && !/^[A-Za-z0-9_-]{4,32}$/.test(rc)) return json({ error: '规则查询码只能是字母/数字/_/-，4-32 位' }, 400);
+      if (rc && RESERVED_CODES.has(rc.toLowerCase())) return json({ error: '查询码与系统保留路径冲突，请换一个' }, 400);
+      if (rc && (await codeConflict(db, rc, id, 'rule_query_code'))) return json({ error: '查询码已被占用' }, 400);
+      await db.prepare('UPDATE mailboxes SET rule_query_code = ? WHERE id = ?').bind(rc || null, id).run();
+      await logActivity(db, 'mailbox', '修改邮箱 ' + mb.address + ' 规则查询码 → ' + (rc || '无'));
     }
     // 关联规则（可多选）：传 rule_ids 即覆盖式替换绑定；不传则不动
     const putRuleIds = normalizeRuleIds(body.rule_ids);
@@ -2152,13 +2249,14 @@ async function renderRuleQuery(db, mb) {
 }
 
 async function renderPublicMailbox(db, code, mailId) {
-  const mb = await db.prepare('SELECT id, address, rule FROM mailboxes WHERE query_code = ?').bind(code).first();
+  const mb = await db.prepare('SELECT id, address, rule, query_code, rule_query_code FROM mailboxes WHERE query_code = ? OR rule_query_code = ?').bind(code, code).first();
   const plain = (await getSetting(db, 'pubPlain', '0')) === '1';
   if (!mb) {
     return plain ? plainTextResponse('查询码不存在或已失效', 404) : htmlResponse('<div class="wrap"><div class="empty">查询码不存在或已失效</div></div>', 404);
   }
-  // 规则邮箱：查询码邮件查看只走规则执行链，旧查看方式清除掉（?m= 等历史浏览参数不再适用）
-  if (mb.rule) return renderRuleQuery(db, mb);
+  // 双查询码互不干扰：规则查询码 → 规则执行链（?m= 等历史浏览参数不适用）；
+  // 全部邮箱查询码 → 旧查看方式（无论该邮箱是否在规则邮箱里）
+  if (mb.rule_query_code && mb.rule_query_code === code) return renderRuleQuery(db, mb);
   const tz = await getSetting(db, 'mailTime', 'original');
   // 显示封数：系统设置「公开查信页」可调（1-1000，默认 200）
   let pubList = parseInt(await getSetting(db, 'pubListCount', '200'), 10) || 200;

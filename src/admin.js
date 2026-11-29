@@ -401,15 +401,17 @@ function renderMailboxes(items){
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var checked = S.mbSel[it.id] ? ' checked' : '';
+    // 双查询码按来源分流：规则邮箱列表显示规则查询码（规则执行链），全部邮箱显示普通查询码（旧查看）
+    var code = S.mbScope === 'rule' ? (it.rule_query_code || '') : (it.query_code || '');
     html += '<tr>' +
       '<td><input type="checkbox" class="checkbox mb-check" data-id="' + it.id + '"' + checked + '></td>' +
       '<td>' + esc(it.address) + '</td>' +
-      '<td class="col-c">' + (it.query_code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(it.query_code) + '" target="_blank" title="点击打开公开查询页">' + esc(it.query_code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
+      '<td class="col-c">' + (code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(code) + '" target="_blank" title="点击打开' + (S.mbScope === 'rule' ? '规则查询页（规则执行链）' : '公开查询页') + '">' + esc(code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
       (S.mbScope === 'rule' ? '<td>' + mbRulesCellHtml(it) + '</td>' : '') +
       '<td class="col-c">' + it.cnt + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
-      '<td class="col-r"><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '">编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '">' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(code) + '" data-status="' + it.status + '">编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '">' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
       '</tr>';
   }
   $('mb-tbody').innerHTML = html;
@@ -463,6 +465,7 @@ function renderMailboxes(items){
       setMbMode('single');
       $('mb-modal-address').value = this.getAttribute('data-address');
       $('mb-modal-code').value = this.getAttribute('data-code') || '';
+      $('mb-modal-code').placeholder = S.mbScope === 'rule' ? '规则查询码（用于规则执行链查看）' : '查询码（用于 /查询码 公开查信）';
       $('mb-modal-status').checked = this.getAttribute('data-status') === '1';
       openMask('mask-mb');
       var cur = S.mbIndex[S.editingMbId];
@@ -499,6 +502,7 @@ function openMbAdd(){
   $('mb-batch-file-name').textContent = '';
   $('mb-batch-result').innerHTML = '';
   $('mb-modal-status').checked = true;
+  $('mb-modal-code').placeholder = S.mbScope === 'rule' ? '规则查询码（可选，空则自动生成；用于规则执行链查看，普通查询码另行自动生成）' : '查询码（可选，空则自动生成 20 位唯一码，用于 /查询码 公开查信）';
   openMask('mask-mb');
   openMbRulesPicker({});
 }
@@ -557,15 +561,19 @@ async function saveMailbox(){
   var address = $('mb-modal-address').value.trim();
   var status = $('mb-modal-status').checked ? 1 : 0;
   var code = $('mb-modal-code').value.trim();
+  // 双查询码按来源分流：规则邮箱页编辑的是规则查询码，全部邮箱页编辑的是普通查询码
+  var codeKey = S.mbScope === 'rule' ? 'rule_query_code' : 'query_code';
   var ruleIds = S.mbScope === 'rule' ? getMbRuleIds() : null;
   try {
     if (S.editingMbId) {
-      var body1 = { address: address, status: status, query_code: code };
+      var body1 = { address: address, status: status };
+      body1[codeKey] = code;
       if (ruleIds) body1.rule_ids = ruleIds;
       await api('/api/mailboxes/' + S.editingMbId, { method: 'PUT', body: body1 });
       toast('保存成功');
     } else {
-      var body2 = { address: address, status: status, query_code: code, rule: S.mbScope === 'rule' ? 1 : 0 };
+      var body2 = { address: address, status: status, rule: S.mbScope === 'rule' ? 1 : 0 };
+      body2[codeKey] = code;
       if (ruleIds) body2.rule_ids = ruleIds;
       var r = await api('/api/mailboxes', { method: 'POST', body: body2 });
       toast(r && r.adopted ? '已纳入规则邮箱' : '保存成功');
@@ -649,7 +657,7 @@ function exportMailboxes(){
     var it = S.mbIndex[ids[i]];
     if (!it) continue;
     if (!it.query_code) { noCode++; continue; }
-    lines.push(it.address + '---' + location.origin + '/' + it.query_code);
+    lines.push(it.address + '---' + location.origin + '/' + (S.mbScope === 'rule' ? (it.rule_query_code || '') : (it.query_code || '')));
   }
   if (!lines.length) { toast('选中的邮箱缺少查询码，无法按该格式导出'); return; }
   var t = new Date();
