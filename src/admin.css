@@ -340,11 +340,11 @@ td:last-child, th:last-child { text-align: right; }
 th.col-c, td.col-c, th.col-c:last-child, td.col-c:last-child { text-align: center; }
 td.col-c .switch { margin-left: auto; margin-right: auto; }
 
-/* ===== 操作列：表头文字与按钮内文字居中；数据行按钮容器撑满单元格，
-   各按钮等宽拉伸（以最大那个撑满），整列贴住表格右缘 ===== */
+/* ===== 操作列：按钮保持原始大小；数据行按钮容器撑满单元格，
+   按钮组（文字内容）在容器内居中，整列贴住表格右缘 ===== */
 th.col-r, td.col-r, th.col-r:last-child, td.col-r:last-child { text-align: center; }
-td.col-r .row-actions { display: flex; width: 100%; gap: 8px; }
-td.col-r .act { flex: 1; justify-content: center; }
+td.col-r .row-actions { display: flex; width: 100%; justify-content: center; gap: 8px; }
+td.col-r .act { justify-content: center; }
 
 /* ===== 规则弹窗：输入框前文字标签（名称 / 发件人 / 收件人 / 正文） ===== */
 .ru-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
