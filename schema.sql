@@ -100,7 +100,8 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   sender     发件人匹配（邮箱地址关键字）
 --   recipient  收件人匹配（邮箱地址关键字）
 --   body       正文匹配（多关键词用 | 分隔）
---   match_type 匹配方式：contains（包含，默认）/ equal（等值）
+--   match_type 条件组合方式：equal（等值：填写的条件全部满足才通过）/ contains（包含：任一条件满足即通过）；
+--                 条件内均为关键字包含匹配，正文多关键词用 | 分隔（该条件内任一命中）
 --   status     启用状态（1/0，滑动开关）
 --   search_scope 搜索范围：取最近 N 封收件参与匹配（默认 5，即前 5 封最新收件）
 --   show_count   显示数量：展示最近 N 封（默认 1，即最新一封收邮件）；HTML/纯文本都适用

@@ -2129,25 +2129,29 @@ function plainTextResponse(content, status) {
  * 规则管理与规则邮箱关联，仅用于查询码邮件查看。对该邮箱绑定的每条启用规则
  * （绑定在「规则邮箱」的添加/编辑里多选，按规则添加顺序）按序执行：
  *   启用状态（总开关，停用 = 整条链不跑）→ 搜索范围（只看最近 X 封收件）
- *   → 匹配判定（发件人 ∧ 收件人 ∧ 正文，判定运算符 = 匹配方式；正文多关键词 | 为或）
+ *   → 匹配判定（等值 = 填写的条件全部满足才通过 / 包含 = 任一条件满足即通过；
+ *     条件内关键字包含匹配，正文多关键词 | 为或）
  *   → 显示数量（命中里取最新 Y 封）→ 显示方式（HTML / 纯文本）
  *   → 屏蔽清单（仅纯文本：删 开始文本→结尾文本 整段）→ 显示字符数（仅纯文本：最后截断）
  * 规则邮箱的查询码页只走这条链，旧查看方式（历史列表/纯文本页）对规则邮箱不再使用；
  * 普通邮箱的查询码页保持旧查看方式不变。规则邮箱的添加/移出不影响查询码。
  */
 
-/* 单字段匹配：关键字为空 = 不限；contains 包含 / equal 等值（大小写不敏感） */
-function ruleFieldHit(value, keyword, matchType) {
+/* 单条件判定：关键字包含匹配（大小写不敏感）；正文多关键词 | 分隔，任一命中即该条件命中 */
+function ruleFieldHit(value, keyword) {
   const v = String(value || '').toLowerCase();
   const k = String(keyword || '').toLowerCase();
-  if (!k) return true;
-  return matchType === 'equal' ? v === k : v.indexOf(k) >= 0;
+  return !!k && v.indexOf(k) >= 0;
 }
 
-/* 匹配判定：填了的条件都要满足（与）；正文多关键词用 | 分隔（或） */
+/* 匹配判定（match_type 决定三个条件的组合方式）：
+   等值（equal）：发件人/收件人/正文 填了的条件全部命中才通过（“要一致才通过”）
+   包含（contains）：填了的条件任一命中即通过（“只要一个是对的就通过”）
+   每个条件都是关键字包含匹配（发件人/收件人 = 邮箱地址关键字）；正文多关键词 | 为或 */
 function ruleMatchMail(rule, mail) {
-  if (rule.sender && !ruleFieldHit(mail.from_addr, rule.sender, rule.match_type)) return false;
-  if (rule.recipient && !ruleFieldHit(mail.to_addr, rule.recipient, rule.match_type)) return false;
+  const hits = [];
+  if (rule.sender) hits.push(ruleFieldHit(mail.from_addr, rule.sender));
+  if (rule.recipient) hits.push(ruleFieldHit(mail.to_addr, rule.recipient));
   const kws = String(rule.body || '')
     .split('|')
     .map((s) => s.trim())
@@ -2156,15 +2160,15 @@ function ruleMatchMail(rule, mail) {
     const text = toCleanText(mail).toLowerCase();
     let hit = false;
     for (const kw of kws) {
-      const ok = rule.match_type === 'equal' ? text === kw.toLowerCase() : text.indexOf(kw.toLowerCase()) >= 0;
-      if (ok) {
+      if (text.indexOf(kw.toLowerCase()) >= 0) {
         hit = true;
         break;
       }
     }
-    if (!hit) return false;
+    hits.push(hit);
   }
-  return true;
+  if (!hits.length) return false; // 至少填一项（入库校验已保证）
+  return rule.match_type === 'equal' ? hits.every(Boolean) : hits.some(Boolean);
 }
 
 function ruleParseBlockList(v) {

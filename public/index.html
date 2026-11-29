@@ -637,6 +637,7 @@
           <label><input type="radio" name="ru-match" value="contains"> 包含</label>
           <label><input type="radio" name="ru-match" value="equal" checked> 等值</label>
         </div>
+        <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，正文多关键词用 | 分隔。</div>
         <div class="ru-row"><span class="ru-lab ru-lab-wide">搜索范围</span><input class="field" id="ru-search-scope" type="number" min="1" step="1" value="5"><span class="hint" style="margin:0">默认前 5 封最新收件</span></div>
         <div class="ru-row"><span class="ru-lab ru-lab-wide">显示数量</span><input class="field" id="ru-show-count" type="number" min="1" step="1" value="1"><span class="hint" style="margin:0">默认最新一封收邮件，HTML/纯文本都适用</span></div>
         <div class="radio-line" style="margin-top:12px">
@@ -663,8 +664,8 @@
           <label><input type="radio" name="ru-sep" value="custom"> 自定义</label>
         </div>
         <input class="field" id="ru-sep-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
-        <textarea class="ta" id="ru-batch-text" rows="8" placeholder="每行一条规则，字段用所选分隔符分隔：&#10;规则名称<分隔符>发件人<分隔符>收件人<分隔符>正文<分隔符>匹配方式&#10;匹配方式填：包含 或 等值（留空默认等值）&#10;正文多关键词用 | 分隔&#10;示例（Tab 分隔）：&#10;注册确认⇥noreply@example.com⇥-⇥激活|验证⇥等值"></textarea>
-        <div class="hint">格式：规则名称分隔符发件人分隔符收件人分隔符正文分隔符匹配方式（按所选分隔符分隔）。<b>发件人/收件人/正文为空：写 - 或直接留空都可以</b>（导出时空值也是 -），但至少填一项；匹配方式留空默认等值。</div>
+        <textarea class="ta" id="ru-batch-text" rows="8" placeholder="每行一条规则，字段用所选分隔符分隔：&#10;规则名称<分隔符>发件人<分隔符>收件人<分隔符>正文<分隔符>匹配方式&#10;匹配方式填：包含 或 等值（留空默认等值；等值=条件全部满足，包含=任一满足）&#10;正文多关键词用 | 分隔&#10;示例（Tab 分隔）：&#10;注册确认⇥noreply@example.com⇥-⇥激活|验证⇥等值"></textarea>
+        <div class="hint">格式：规则名称分隔符发件人分隔符收件人分隔符正文分隔符匹配方式（按所选分隔符分隔）。<b>发件人/收件人/正文为空：写 - 或直接留空都可以</b>（导出时空值也是 -），但至少填一项；匹配方式留空默认等值（<b>等值=条件全部满足，包含=任一满足</b>，条件内均为关键字包含匹配）。</div>
         <div style="display:flex;gap:10px;align-items:center;margin:10px 0">
           <button class="btn btn-ghost" id="ru-batch-file-btn" type="button">📄 导入文件</button>
           <input type="file" id="ru-batch-file" accept=".txt,.csv" style="display:none">
@@ -709,7 +710,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.97b6bffe.js"></script>
+<script src="/assets/admin.03a409f3.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

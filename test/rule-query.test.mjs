@@ -2,7 +2,7 @@
  * 规则邮箱查询码查看测试（node --experimental-sqlite test/rule-query.test.mjs）
  *
  * 覆盖：规则管理与规则邮箱关联（邮箱多选绑定规则，只用于查询码邮件查看）的执行链：
- *   启用状态 → 搜索范围 → 匹配判定（发件人∧收件人∧正文，匹配方式）→ 显示数量
+ *   启用状态 → 搜索范围 → 匹配判定（等值=条件全部满足 / 包含=任一满足，关键字包含）→ 显示数量
  *   → 显示方式（HTML/纯文本）→ 屏蔽清单（仅纯文本）→ 显示字符数（仅纯文本）
  * 另含：绑定增删改查（未绑定不参与、新建可带 rule_ids、删规则同步清理）、
  *   回归：规则邮箱 添加/移出/再加入 查询码不变；普通邮箱查询码页仍是旧查看方式。
@@ -144,6 +144,8 @@ async function main() {
   seedMail(sqlite, 'rule1@example.com', 'c1@s.com', '这封无关紧要', '2026-01-08T10:00:00.000Z');
   seedMail(sqlite, 'rule2@example.com', 'eq@s.com', '精确一', '2026-01-09T10:00:00.000Z');
   seedMail(sqlite, 'rule2@example.com', 'eq2@s.com', '精确二', '2026-01-10T10:00:00.000Z');
+  seedMail(sqlite, 'rule2@example.com', 'f1@s.com', '关键词X', '2026-01-14T10:00:00.000Z');
+  seedMail(sqlite, 'rule2@example.com', 'f2@s.com', '关键词Y', '2026-01-15T10:00:00.000Z');
   seedMail(sqlite, 'all1@example.com', 'x@s.com', '普通邮箱内容', '2026-01-11T10:00:00.000Z');
   seedMail(sqlite, 'rule1@example.com', 'd1@s.com', 'E内容', '2026-01-12T10:00:00.000Z');
   seedMail(sqlite, 'rule1@example.com', 'd1@s.com', 'F内容', '2026-01-13T10:00:00.000Z');
@@ -159,6 +161,9 @@ async function main() {
   await addRule({ name: 'HTML规则', sender: 'a3@s.com', search_scope: 10, show_mode: 'html' });
   await addRule({ name: '正文或', body: '激活|验证', search_scope: 10, show_count: 5 });
   await addRule({ name: '等值规则', sender: 'eq@s.com', match_type: 'equal', search_scope: 10, show_count: 5 });
+  // 组合逻辑对照：同条件（发件人 f1@s.com + 正文 关键词Y），等值=全满足 / 包含=任一满足
+  await addRule({ name: '与规则', sender: 'f1@s.com', body: '关键词Y', match_type: 'equal', search_scope: 10, show_count: 5 });
+  await addRule({ name: '或规则', sender: 'f1@s.com', body: '关键词Y', match_type: 'contains', search_scope: 10, show_count: 5 });
   await addRule({ name: '未绑定规则', sender: 'a1@s.com', search_scope: 10 });
 
   // ===== 2.5) 邮箱 ↔ 规则绑定（可多选） =====
@@ -174,7 +179,7 @@ async function main() {
   });
   await call(worker, env, '/api/mailboxes/' + mb2.id, {
     method: 'PUT',
-    body: { rule_ids: [rid['等值规则']] },
+    body: { rule_ids: [rid['等值规则'], rid['与规则'], rid['或规则']] },
     headers: H(cookie),
   });
   // 列表返回关联规则（含名称），供「规则名称」列展示
@@ -220,8 +225,10 @@ async function main() {
 
   // ===== 4) 规则邮箱 2：匹配方式 等值 =====
   const page2 = (await call(worker, env, '/' + code2)).body;
-  ok(page2.includes('等值规则') && page2.includes('精确一'), '等值：from_addr 全等命中');
-  ok(!page2.includes('精确二'), '等值：eq2@s.com 不全等，不命中');
+  ok(page2.includes('等值规则') && page2.includes('精确一'), '等值（单条件）：关键字命中才通过');
+  ok(!page2.includes('精确二'), '关键字 eq@s.com 不含于 eq2@s.com，不命中');
+  ok(!page2.includes('与规则'), '等值：条件要全部满足（发件人对/正文不对的邮件不通过）');
+  ok(page2.includes('或规则') && page2.includes('关键词X') && page2.includes('关键词Y'), '包含：任一条件满足即通过（发件人命中、正文命中的都展示）');
 
   // ===== 5) 回归：普通邮箱查询码页仍是旧查看方式 =====
   const pageAll = (await call(worker, env, '/' + codeAll)).body;
