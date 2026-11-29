@@ -350,11 +350,11 @@ function renderMailboxes(items){
     html += '<tr>' +
       '<td><input type="checkbox" class="checkbox mb-check" data-id="' + it.id + '"' + checked + '></td>' +
       '<td>' + esc(it.address) + '</td>' +
-      '<td>' + (it.query_code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(it.query_code) + '" target="_blank" title="点击打开公开查询页">' + esc(it.query_code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
-      '<td>' + it.cnt + '</td>' +
+      '<td class="col-c">' + (it.query_code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(it.query_code) + '" target="_blank" title="点击打开公开查询页">' + esc(it.query_code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
+      '<td class="col-c">' + it.cnt + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
-      '<td class="col-c"><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '"><span class="i">✏️</span>编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '"><span class="i">' + (S.mbScope === 'rule' ? '📤' : '🗑') + '</span>' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '"><span class="i">✏️</span>编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '"><span class="i">' + (S.mbScope === 'rule' ? '📤' : '🗑') + '</span>' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
       '</tr>';
   }
   $('mb-tbody').innerHTML = html;
@@ -620,7 +620,7 @@ function renderRules(items){
       '<td>' + esc(ruleVal(it.body)) + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
-      '<td class="col-c"><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '"><span class="i">✏️</span>编辑</button><button class="act ru-exp" data-id="' + it.id + '" title="导出该规则"><span class="i">📄</span>导出</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则"><span class="i">🗑</span>删除</button></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '"><span class="i">✏️</span>编辑</button><button class="act ru-exp" data-id="' + it.id + '" title="导出该规则"><span class="i">📄</span>导出</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
   $('ru-tbody').innerHTML = html;
@@ -993,8 +993,8 @@ function renderEmails(items){
           '<div class="mail-meta">' + esc(it.preview || '') + '</div>' +
         '</div>' +
       '</div></td>' +
-      '<td class="mail-time">' + fmtTime(it.received_at) + '</td>' +
-      '<td class="col-c"><div class="row-actions"><button class="act danger em-del" data-id="' + it.id + '" title="删除这封邮件"><span class="i">🗑</span>删除</button></div></td>' +
+      '<td class="mail-time col-c">' + fmtTime(it.received_at) + '</td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act danger em-del" data-id="' + it.id + '" title="删除这封邮件"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
   $('em-tbody').innerHTML = html;
@@ -1167,7 +1167,7 @@ function renderDomainTable(){
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + dis + '" data-act="status" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
       '<td class="col-c"><div class="switch' + (it.route_status ? ' on' : '') + dis + '" data-act="route" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
-      '<td class="col-c"><div class="row-actions"><button class="act danger dm-del" data-id="' + it.id + '" data-domain="' + esc(it.domain) + '"><span class="i">🗑</span>删除</button></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act danger dm-del" data-id="' + it.id + '" data-domain="' + esc(it.domain) + '"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
   $('dm-tbody').innerHTML = html;

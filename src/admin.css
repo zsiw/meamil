@@ -335,10 +335,13 @@ td:last-child, th:last-child { text-align: right; }
 /* ===== 添加时间列（邮箱表 / 域名表共用） ===== */
 .c-time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 
-/* ===== 居中列（状态 / 活动状态 / 启用状态 / 邮件路由开关 / 添加时间 / 操作，
-   表头与数据行统一居中；覆盖 td:last-child 右对齐规则） ===== */
+/* ===== 居中列（状态 / 活动状态 / 启用状态 / 邮件路由开关 / 添加时间 / 查询码 / 收件数量 / 收件时间，
+   表头与数据行统一居中） ===== */
 th.col-c, td.col-c, th.col-c:last-child, td.col-c:last-child { text-align: center; }
 td.col-c .switch { margin-left: auto; margin-right: auto; }
+
+/* ===== 操作列（表头 + 数据行操作容器靠右） ===== */
+th.col-r, td.col-r, th.col-r:last-child, td.col-r:last-child { text-align: right; }
 
 /* ===== 规则弹窗：输入框前文字标签（名称 / 发件人 / 收件人 / 正文） ===== */
 .ru-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
