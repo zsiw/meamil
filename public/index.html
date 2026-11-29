@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.c1e08f1b.css">
+<link rel="stylesheet" href="/assets/admin.af13c05f.css">
 </head>
 <body>
 
@@ -378,6 +378,7 @@
   <div class="modal">
     <button class="modal-close" title="关闭" onclick="closeMask('mask-mb')">×</button>
     <h3 id="mb-modal-title">添加邮箱</h3>
+    <div class="modal-body">
     <div class="radio-line" id="mb-mode-row">
       <label><input type="radio" name="mb-mode" value="single" checked> 单个添加</label>
       <label><input type="radio" name="mb-mode" value="batch"> 批量添加</label>
@@ -399,6 +400,7 @@
     <div class="radio-line" style="margin-top:14px">
       <label><input type="checkbox" id="mb-modal-status" checked> 启用状态</label>
     </div>
+    </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeMask('mask-mb')">取消</button>
       <button class="btn btn-primary" id="mb-modal-save">保存</button>
@@ -411,6 +413,7 @@
   <div class="modal">
     <button class="modal-close" title="关闭" onclick="closeMask('mask-mbr')">×</button>
     <h3>随机生成邮箱</h3>
+    <div class="modal-body">
     <div class="mbr-dom-head">
       <span>选择域名（可多选）</span>
       <span class="hint" style="margin:0"><a class="link-btn" id="mbr-dom-all">全选</a> · <a class="link-btn" id="mbr-dom-none">清空</a></span>
@@ -451,6 +454,7 @@
       <label><input type="checkbox" id="mbr-status" checked> 启用状态</label>
     </div>
     <div id="mbr-result"></div>
+    </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeMask('mask-mbr')">取消</button>
       <button class="btn btn-primary" id="mbr-save">开始生成</button>
@@ -463,6 +467,7 @@
   <div class="modal">
     <button class="modal-close" title="关闭" onclick="closeMask('mask-purge')">×</button>
     <h3>邮件清除</h3>
+    <div class="modal-body">
     <input class="field" id="purge-from-name" placeholder="发件人">
     <input class="field" id="purge-subject" placeholder="主题">
     <input class="field" id="purge-from-email" placeholder="发件人邮箱">
@@ -471,6 +476,7 @@
       <input class="inp" type="date" id="purge-date-from">
       <span>至</span>
       <input class="inp" type="date" id="purge-date-to">
+    </div>
     </div>
     <div class="modal-foot split">
       <select class="sel" id="purge-match">
@@ -487,8 +493,10 @@
   <div class="modal wide">
     <button class="modal-close" title="关闭" onclick="closeMask('mask-view')">×</button>
     <h3 id="view-title">邮件内容</h3>
+    <div class="modal-body">
     <div style="color:#86909c;font-size:13px;margin-bottom:12px" id="view-meta"></div>
     <iframe id="view-frame" sandbox="" style="width:100%;height:420px;border:1px solid #eef0f3;border-radius:8px;background:#fff"></iframe>
+    </div>
     <div class="modal-foot split">
       <button class="btn btn-ghost" id="view-raw-toggle">原邮件</button>
       <button class="btn btn-ghost" onclick="closeMask('mask-view')">关闭</button>
@@ -501,9 +509,11 @@
   <div class="modal">
     <button class="modal-close" title="关闭" onclick="closeMask('mask-dm-add')">×</button>
     <h3>添加托管域名（可批量添加）</h3>
+    <div class="modal-body">
     <textarea class="ta" id="dm-domains" rows="6" placeholder="每行一个域名，如 example.com"></textarea>
     <div class="hint" id="dm-add-hint"></div>
     <div id="dm-add-results"></div>
+    </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeMask('mask-dm-add')">关闭</button>
       <button class="btn btn-primary" id="dm-add-save">添加</button>
@@ -516,7 +526,9 @@
   <div class="modal" style="width:400px">
     <button class="modal-close" title="关闭" onclick="closeConfirm()">×</button>
     <h3 id="confirm-title">确认操作</h3>
+    <div class="modal-body">
     <div id="confirm-text" style="margin:10px 0 2px"></div>
+    </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" id="confirm-cancel">取消</button>
       <button class="btn btn-danger" id="confirm-ok">确定</button>
@@ -529,6 +541,7 @@
   <div class="modal">
     <button class="modal-close" title="关闭" onclick="closeMask('mask-cf')">×</button>
     <h3>Cloudflare 设置（添加 API Token）</h3>
+    <div class="modal-body">
     <div class="hint" id="cf-status" style="margin-top:0">未配置 API Token</div>
     <div class="radio-line" id="cf-type-row" style="margin:14px 0 0">
       <span>令牌类型</span>
@@ -546,6 +559,7 @@
     </div>
     <input class="field" id="cf-worker" placeholder="Worker 名称（邮件路由目标，默认 meamil）" autocomplete="off">
     <div class="hint">Token 权限需包含：Zone（Zone Edit）、Zone DNS（Read）、Email Routing（Edit），区域选“全部区域”。<br>添加域名时自动加入免费计划并获取已分配的名称服务器；活动状态、邮件路由开关也通过该 Token 同步。</div>
+    </div>
     <div class="modal-foot split">
       <button class="btn btn-danger" id="cf-clear">清除 Token</button>
       <div style="display:flex;gap:10px">
