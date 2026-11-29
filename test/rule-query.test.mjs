@@ -241,6 +241,38 @@ async function main() {
   m2 = j(await call(worker, env, '/api/mailboxes?scope=rule&q=rule2', { headers: H(cookie) })).items[0];
   ok(m2.rules.length === 1 && m2.rules[0].name === '等值规则', '删除规则后绑定同步清理');
 
+  // ===== 5.7) 双码同库全局唯一：两列互查，不能有一样的 =====
+  r = await call(worker, env, '/api/mailboxes', {
+    method: 'POST',
+    body: { address: 'clash1@example.com', rule: 1, rule_query_code: code1all },
+    headers: H(cookie),
+  });
+  ok(r.status === 400, '规则查询码与已有普通查询码重复 → 拒绝');
+  r = await call(worker, env, '/api/mailboxes', {
+    method: 'POST',
+    body: { address: 'clash1@example.com', query_code: code1 },
+    headers: H(cookie),
+  });
+  ok(r.status === 400, '普通查询码与已有规则查询码重复 → 拒绝');
+  r = await call(worker, env, '/api/mailboxes/' + mb1.id, {
+    method: 'PUT',
+    body: { rule_query_code: code1all },
+    headers: H(cookie),
+  });
+  ok(r.status === 400, '规则查询码不能改成自己的普通查询码');
+  r = await call(worker, env, '/api/mailboxes/' + mb1.id, {
+    method: 'PUT',
+    body: { query_code: code2 },
+    headers: H(cookie),
+  });
+  ok(r.status === 400, '普通查询码不能改成别的规则查询码');
+  r = await call(worker, env, '/api/mailboxes/' + mb1.id, {
+    method: 'PUT',
+    body: { query_code: code1all },
+    headers: H(cookie),
+  });
+  ok(j(r).ok === true, '改成自己原查询码不算冲突');
+
   // ===== 6) 查询码不存在 =====
   const miss = await call(worker, env, '/no-such-code-xx');
   ok(miss.status === 404 && miss.body.includes('查询码不存在'), '无效查询码 404');

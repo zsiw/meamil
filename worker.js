@@ -76,8 +76,9 @@ export default {
         // 通配开关关闭：仅全部邮箱中的地址可收信
         const wildcard = await getSetting(env.db, 'wildcard', '1');
         if (wildcard !== '1') return;
-        // 通配自动建号：未登记地址自动加入全部邮箱并生成唯一查询码
-        const code = (await genQueryCode(env.db)) || randCode(QUERY_CODE_LEN);
+        // 通配自动建号：未登记地址自动加入全部邮箱并生成唯一查询码（双码同库，不出重码）
+        const code = await genUniqueQueryCode(env.db);
+        if (!code) return; // 极端情况生成不出唯一码：宁可不建号也不出重码
         await env.db
           .prepare('INSERT OR IGNORE INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
           .bind(to, 1, nowISO(), code)
@@ -241,6 +242,20 @@ async function genQueryCode(db, prefix, seen) {
     const dup = await db.prepare('SELECT id FROM mailboxes WHERE query_code = ? OR rule_query_code = ?').bind(code, code).first();
     if (!dup) return code;
     if (fixed) return null;
+  }
+  return null;
+}
+
+/* 自动生成唯一查询码（双码同库）：genQueryCode 多次失败后用随机码兜底，
+   但随机码也必须过两列全局唯一检查——绝不产出重码。失败返回 null */
+async function genUniqueQueryCode(db) {
+  for (let i = 0; i < 3; i++) {
+    const code = await genQueryCode(db);
+    if (code) return code;
+  }
+  for (let i = 0; i < 30; i++) {
+    const code = randCode(QUERY_CODE_LEN);
+    if (!(await codeConflict(db, code, 0, 'query_code'))) return code;
   }
   return null;
 }
@@ -2691,7 +2706,8 @@ async function recvNewAddress(ctx) {
   const address = (recvSanitizeLocalPart(nameLocal) + '@' + domain).toLowerCase();
   let mb = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
   if (!mb) {
-    const code = (await genQueryCode(db)) || randCode(QUERY_CODE_LEN);
+    const code = await genUniqueQueryCode(db);
+    if (!code) return json({ message: 'query code generate failed' }, 500);
     await db
       .prepare('INSERT OR IGNORE INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
       .bind(address, 1, nowISO(), code)
@@ -2857,7 +2873,8 @@ async function recvAddUser(ctx) {
     if (!dom || dom.status !== 1) return recvFail(400, '域名 ' + domain + ' 尚未添加或未启用');
     const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
     if (exists) continue;
-    const code = (await genQueryCode(db)) || randCode(QUERY_CODE_LEN);
+    const code = await genUniqueQueryCode(db);
+    if (!code) continue; // 极端情况生成不出唯一码：跳过该行，不出重码
     await db
       .prepare('INSERT OR IGNORE INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
       .bind(address, 1, nowISO(), code)
