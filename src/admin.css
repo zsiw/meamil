@@ -273,7 +273,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; background: #fff; }
 th {
   position: sticky; top: 0; z-index: 2; height: 40px; vertical-align: middle;
-  text-align: center; font-weight: 500; font-size: 13px; color: var(--text-2);
+  text-align: left; font-weight: 500; font-size: 13px; color: var(--text-2);
   background: #fafafc; padding: 0 12px; border-bottom: 1px solid #efeff2; white-space: nowrap;
 }
 th.sortable { cursor: pointer; user-select: none; }
@@ -283,7 +283,7 @@ th.sortable:hover { color: var(--primary); }
 td { padding: 12px; border-bottom: 1px solid #efeff2; font-size: 13px; color: var(--text-1); }
 tbody tr:last-child td { border-bottom: none; }
 tr:hover td { background: #fafbfc; }
-td:last-child, th:last-child { text-align: center; }
+td:last-child, th:last-child { text-align: right; }
 .row-actions { display: inline-flex; gap: 8px; align-items: center; }
 /* 行内操作按钮：全部列表（邮箱/邮件/域名）统一紧凑 pill 风格，带小图标 */
 .act {
