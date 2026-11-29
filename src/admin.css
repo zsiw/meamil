@@ -113,8 +113,6 @@ input[type="radio"] { width: 15px; height: 15px; }
   font-size: 13px; border-radius: 4px; transition: all .15s;
 }
 .link-btn:hover { color: var(--primary-hover); text-decoration: underline; }
-.link-btn.danger { color: #d03050; }
-.link-btn.danger:hover { color: #b02038; }
 .captcha-refresh {
   height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px;
   background: #fff; color: var(--text-2); cursor: pointer;
@@ -286,7 +284,19 @@ td { padding: 12px; border-bottom: 1px solid #efeff2; font-size: 13px; color: va
 tbody tr:last-child td { border-bottom: none; }
 tr:hover td { background: #fafbfc; }
 td:last-child, th:last-child { text-align: right; }
-.row-actions { display: inline-flex; gap: 12px; align-items: center; }
+.row-actions { display: inline-flex; gap: 8px; align-items: center; }
+/* 行内操作按钮：全部列表（邮箱/邮件/域名）统一紧凑 pill 风格，带小图标 */
+.act {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 12px; border-radius: 6px;
+  font-size: 12px; line-height: 1; cursor: pointer; white-space: nowrap;
+  border: 1px solid var(--border); background: #fff; color: var(--text-2);
+  transition: all .15s;
+}
+.act:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-weak); }
+.act .i { font-size: 12px; line-height: 1; }
+.act.danger { border-color: #ffccc7; color: #d03050; }
+.act.danger:hover { background: #fff1f0; border-color: #ffb3ad; color: #c02038; }
 .ns-lines { line-height: 1.7; font-size: 12px; color: var(--text-2); }
 .empty { text-align: center; color: var(--text-3); padding: 40px 0; }
 

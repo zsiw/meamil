@@ -352,7 +352,7 @@ function renderMailboxes(items){
       '<td>' + it.cnt + '</td>' +
       '<td><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
-      '<td><div class="row-actions"><button class="link-btn mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '">编辑</button><button class="link-btn danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '">' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
+      '<td><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(it.query_code || '') + '" data-status="' + it.status + '"><span class="i">✏️</span>编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '"><span class="i">' + (S.mbScope === 'rule' ? '📤' : '🗑') + '</span>' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
       '</tr>';
   }
   $('mb-tbody').innerHTML = html;
@@ -702,7 +702,7 @@ function renderEmails(items){
         '</div>' +
       '</div></td>' +
       '<td class="mail-time">' + fmtTime(it.received_at) + '</td>' +
-      '<td><div class="row-actions"><button class="btn btn-danger btn-sm em-del" data-id="' + it.id + '" title="删除这封邮件">删除</button></div></td>' +
+      '<td><div class="row-actions"><button class="act danger em-del" data-id="' + it.id + '" title="删除这封邮件"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
   $('em-tbody').innerHTML = html;
@@ -875,7 +875,7 @@ function renderDomainTable(){
       '<td><div class="switch' + (it.status ? ' on' : '') + dis + '" data-act="status" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
       '<td><div class="switch' + (it.route_status ? ' on' : '') + dis + '" data-act="route" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
       '<td class="c-time">' + fmtTime(it.created_at) + '</td>' +
-      '<td><div class="row-actions"><button class="btn btn-danger btn-sm dm-del" data-id="' + it.id + '" data-domain="' + esc(it.domain) + '">删除</button></div></td>' +
+      '<td><div class="row-actions"><button class="act danger dm-del" data-id="' + it.id + '" data-domain="' + esc(it.domain) + '"><span class="i">🗑</span>删除</button></div></td>' +
       '</tr>';
   }
   $('dm-tbody').innerHTML = html;
