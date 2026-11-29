@@ -388,7 +388,7 @@ td:last-child, th:last-child { text-align: right; }
 .modal-body > .field:first-child, .modal-body > .inp:first-child, .modal-body > .ta:first-child { margin-top: 0; }
 /* 弹窗三段式：标题固定 / 中间 .modal-body 滚动 / 尾部固定 */
 .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; flex-shrink: 0; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; flex-shrink: 0; }
 .modal-foot.split { justify-content: space-between; align-items: center; }
 .modal-foot.split .sel { height: 32px; }
 
