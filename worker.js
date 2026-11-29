@@ -265,6 +265,10 @@ async function initDB(db) {
     db.prepare(
       'CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, detail TEXT, created_at TEXT)'
     ),
+    db.prepare(
+      'CREATE TABLE IF NOT EXISTS mailbox_rules (mailbox_id INTEGER NOT NULL, rule_id INTEGER NOT NULL, PRIMARY KEY (mailbox_id, rule_id))'
+    ),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_mailbox_rules_rule ON mailbox_rules (rule_id)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_to ON emails (to_addr)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_time ON emails (received_at)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr)'),
@@ -660,6 +664,52 @@ async function cfUpdateCatchAllRule(token, zoneId, workerName) {
 
 /* ---------------- API 路由 ---------------- */
 
+/* ---------------- 邮箱 ↔ 规则绑定（规则邮箱多选规则，仅用于查询码查看） ---------------- */
+/* rule_ids 归一化：数组 → 去重正整数数组；未传（null）= 不改动 */
+function normalizeRuleIds(v) {
+  if (!Array.isArray(v)) return null;
+  const seen = new Set();
+  const out = [];
+  for (const x of v) {
+    const id = parseInt(x, 10);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out.slice(0, 200);
+}
+
+/* 覆盖式写入绑定（只留真实存在的规则） */
+async function setMailboxRules(db, mailboxId, ruleIds) {
+  await db.prepare('DELETE FROM mailbox_rules WHERE mailbox_id = ?').bind(mailboxId).run();
+  for (const rid of ruleIds) {
+    const ex = await db.prepare('SELECT id FROM rules WHERE id = ?').bind(rid).first();
+    if (!ex) continue;
+    await db.prepare('INSERT OR IGNORE INTO mailbox_rules (mailbox_id, rule_id) VALUES (?, ?)').bind(mailboxId, rid).run();
+  }
+}
+
+/* 给邮箱列表挂上 rules: [{id,name}]（按规则 id 升序，与查询码页执行顺序一致） */
+async function attachMailboxRules(db, items) {
+  if (!items.length) return;
+  const ids = items.map((x) => x.id);
+  const rows =
+    (await db
+      .prepare(
+        'SELECT mr.mailbox_id AS mid, r.id AS rid, r.name AS name FROM mailbox_rules mr JOIN rules r ON r.id = mr.rule_id WHERE mr.mailbox_id IN (' +
+          ids.map(() => '?').join(',') +
+          ') ORDER BY r.id ASC'
+      )
+      .bind(...ids)
+      .all()).results || [];
+  const map = {};
+  for (const row of rows) {
+    if (!map[row.mid]) map[row.mid] = [];
+    map[row.mid].push({ id: row.rid, name: row.name });
+  }
+  for (const it of items) it.rules = map[it.id] || [];
+}
+
 /* 批量添加邮箱：items = [{address, query_code?, line?}]，逐条校验域名/重复/查询码 */
 async function addMailboxesBatch(db, body) {
   const items = Array.isArray(body.items) ? body.items.slice(0, 500) : [];
@@ -687,6 +737,8 @@ async function addMailboxesBatch(db, body) {
       // 不会走进死胡同）；「全部邮箱」页仍按重复跳过。
       if (body.rule) {
         await db.prepare('UPDATE mailboxes SET rule = 1 WHERE id = ?').bind(exists.id).run();
+        const batchIds = normalizeRuleIds(body.rule_ids);
+        if (batchIds) await setMailboxRules(db, exists.id, batchIds);
         adopted++;
         results.push({ line, address, ok: true, adopted: true, code: exists.query_code || '' });
         continue;
@@ -1004,6 +1056,7 @@ async function handleApi(request, env, url) {
     let stmt = db.prepare(sql);
     for (const b of binds) stmt = stmt.bind(b);
     const items = (await stmt.all()).results || [];
+    await attachMailboxRules(db, items);
     return json({ items });
   }
 
@@ -1021,6 +1074,8 @@ async function handleApi(request, env, url) {
       // 「全部邮箱」页仍按重复拒绝。
       if (body.rule) {
         await db.prepare('UPDATE mailboxes SET rule = 1 WHERE id = ?').bind(exists.id).run();
+        const adoptRuleIds = normalizeRuleIds(body.rule_ids);
+        if (adoptRuleIds) await setMailboxRules(db, exists.id, adoptRuleIds);
         await logActivity(db, 'mailbox', '加入规则邮箱 ' + address);
         return json({ ok: true, adopted: true, code: exists.query_code || '' });
       }
@@ -1040,6 +1095,9 @@ async function handleApi(request, env, url) {
       .prepare('INSERT INTO mailboxes (address, status, created_at, query_code, rule) VALUES (?,?,?,?,?)')
       .bind(address, body.status === 0 ? 0 : 1, nowISO(), code, body.rule ? 1 : 0)
       .run();
+    const newMb = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
+    const newRuleIds = normalizeRuleIds(body.rule_ids);
+    if (newMb && newRuleIds) await setMailboxRules(db, newMb.id, newRuleIds);
     await logActivity(db, 'mailbox', '新增邮箱 ' + address + '（查询码 ' + code + '）');
     return json({ ok: true, code });
   }
@@ -1079,6 +1137,9 @@ async function handleApi(request, env, url) {
       await db.prepare('UPDATE mailboxes SET query_code = ? WHERE id = ?').bind(code || null, id).run();
       await logActivity(db, 'mailbox', '修改邮箱 ' + mb.address + ' 查询码 → ' + (code || '无'));
     }
+    // 关联规则（可多选）：传 rule_ids 即覆盖式替换绑定；不传则不动
+    const putRuleIds = normalizeRuleIds(body.rule_ids);
+    if (putRuleIds) await setMailboxRules(db, id, putRuleIds);
     return json({ ok: true });
   }
 
@@ -1113,6 +1174,10 @@ async function handleApi(request, env, url) {
       const mb = await db.prepare('SELECT address FROM mailboxes WHERE id = ?').bind(id).first();
       if (mb) await logActivity(db, 'mailbox', '删除邮箱 ' + mb.address);
     }
+    await db
+      .prepare('DELETE FROM mailbox_rules WHERE mailbox_id IN (' + ids.map(() => '?').join(',') + ')')
+      .bind(...ids)
+      .run();
     await db
       .prepare('DELETE FROM mailboxes WHERE id IN (' + ids.map(() => '?').join(',') + ')')
       .bind(...ids)
@@ -1184,6 +1249,10 @@ async function handleApi(request, env, url) {
       const r = await db.prepare('SELECT name FROM rules WHERE id = ?').bind(id).first();
       if (r) await logActivity(db, 'rule', '删除规则 ' + r.name);
     }
+    await db
+      .prepare('DELETE FROM mailbox_rules WHERE rule_id IN (' + ids.map(() => '?').join(',') + ')')
+      .bind(...ids)
+      .run();
     await db
       .prepare('DELETE FROM rules WHERE id IN (' + ids.map(() => '?').join(',') + ')')
       .bind(...ids)
@@ -1945,7 +2014,8 @@ function plainTextResponse(content, status) {
 
 /* ================= 规则邮箱查询码查看（规则执行链） =================
  *
- * 规则管理与规则邮箱关联，仅用于查询码邮件查看。对每条启用规则（按添加顺序）按序执行：
+ * 规则管理与规则邮箱关联，仅用于查询码邮件查看。对该邮箱绑定的每条启用规则
+ * （绑定在「规则邮箱」的添加/编辑里多选，按规则添加顺序）按序执行：
  *   启用状态（总开关，停用 = 整条链不跑）→ 搜索范围（只看最近 X 封收件）
  *   → 匹配判定（发件人 ∧ 收件人 ∧ 正文，判定运算符 = 匹配方式；正文多关键词 | 为或）
  *   → 显示数量（命中里取最新 Y 封）→ 显示方式（HTML / 纯文本）
@@ -2035,7 +2105,13 @@ function ruleTruncateChars(text, n) {
 
 async function renderRuleQuery(db, mb) {
   const tz = await getSetting(db, 'mailTime', 'original');
-  const rules = (await db.prepare('SELECT * FROM rules WHERE status = 1 ORDER BY id ASC').all()).results || [];
+  const bound =
+    (await db.prepare('SELECT r.* FROM mailbox_rules mr JOIN rules r ON r.id = mr.rule_id WHERE mr.mailbox_id = ? ORDER BY r.id ASC').bind(mb.id).all())
+      .results || [];
+  if (!bound.length) {
+    return htmlResponse('<div class="wrap"><div class="empty">暂无关联规则（在「规则邮箱」的添加/编辑里为该邮箱选择规则）</div></div>');
+  }
+  const rules = bound.filter((r) => r.status);
   if (!rules.length) return htmlResponse('<div class="wrap"><div class="empty">暂无启用规则</div></div>');
   const sections = [];
   for (const rule of rules) {

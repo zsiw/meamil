@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS rules (
   show_chars   INTEGER DEFAULT 500
 );
 
+CREATE TABLE IF NOT EXISTS mailbox_rules (
+  mailbox_id INTEGER NOT NULL,
+  rule_id    INTEGER NOT NULL,
+  PRIMARY KEY (mailbox_id, rule_id)
+);
+
 CREATE TABLE IF NOT EXISTS emails (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   mailbox     TEXT,
@@ -97,6 +103,9 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   show_mode    显示方式：text（纯文本，默认）/ html
 --   block_list   屏蔽清单：[{start,end}] JSON（开始/结尾文本组合，可多个）；只适用于纯文本显示
 --   show_chars   显示字符数：纯文本截断上限（默认 500 个）；只适用于纯文本显示
+-- mailbox_rules 表（邮箱 ↔ 规则绑定，可多选）：
+--   规则邮箱的添加/编辑里多选关联规则，只用于查询码邮件查看（查询码页按绑定规则跑执行链）；
+--   移出规则邮箱保留绑定（加回即恢复）；删除邮箱/删除规则时同步清理绑定。
 -- domains 表字段说明：
 --   status       启用状态（1/0，域名活动后才能开启）
 --   nameservers  Cloudflare 名称服务器（换行分隔，通常两条）

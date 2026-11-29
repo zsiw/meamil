@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.0a4bdf1c.css">
+<link rel="stylesheet" href="/assets/admin.21747a69.css">
 </head>
 <body>
 
@@ -177,6 +177,7 @@
                   <th style="width:44px"><input type="checkbox" class="checkbox" id="mb-check-all"></th>
                   <th class="sortable" data-sort="address">邮箱<span class="sort-arrow">⇅</span></th>
                   <th class="col-c">查询码</th>
+                  <th class="col-c" id="mb-th-rules" style="display:none">规则名称</th>
                   <th class="col-c sortable" data-sort="cnt">收件数量<span class="sort-arrow">⇅</span></th>
                   <th class="col-c">状态</th>
                   <th class="col-c">添加时间</th>
@@ -435,6 +436,13 @@
         <span class="hint" id="mb-batch-file-name" style="margin:0"></span>
       </div>
       <div id="mb-batch-result"></div>
+    </div>
+    <div id="mb-rules-wrap" style="display:none">
+      <div class="mbr-dom-head" style="margin-top:14px">
+        <span>关联规则（可多选，仅用于查询码邮件查看）</span>
+        <span class="hint" style="margin:0"><a class="link-btn" id="mb-rules-all">全选</a> · <a class="link-btn" id="mb-rules-none">清空</a></span>
+      </div>
+      <div class="mbr-dom-list" id="mb-rules-list"></div>
     </div>
     <div class="radio-line" style="margin-top:14px">
       <label><input type="checkbox" id="mb-modal-status" checked> 启用状态</label>
@@ -701,7 +709,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.6ae253e4.js"></script>
+<script src="/assets/admin.a490f285.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

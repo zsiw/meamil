@@ -1,10 +1,11 @@
 /**
  * 规则邮箱查询码查看测试（node --experimental-sqlite test/rule-query.test.mjs）
  *
- * 覆盖：规则管理与规则邮箱关联（只用于查询码邮件查看）的执行链：
+ * 覆盖：规则管理与规则邮箱关联（邮箱多选绑定规则，只用于查询码邮件查看）的执行链：
  *   启用状态 → 搜索范围 → 匹配判定（发件人∧收件人∧正文，匹配方式）→ 显示数量
  *   → 显示方式（HTML/纯文本）→ 屏蔽清单（仅纯文本）→ 显示字符数（仅纯文本）
- * 另含回归：规则邮箱 添加/移出/再加入 查询码不变；普通邮箱查询码页仍是旧查看方式。
+ * 另含：绑定增删改查（未绑定不参与、新建可带 rule_ids、删规则同步清理）、
+ *   回归：规则邮箱 添加/移出/再加入 查询码不变；普通邮箱查询码页仍是旧查看方式。
  * 零依赖（仅 Node 内置 node:sqlite），退出码 0 = 通过。
  */
 import { DatabaseSync } from 'node:sqlite';
@@ -157,6 +158,40 @@ async function main() {
   await addRule({ name: 'HTML规则', sender: 'a3@s.com', search_scope: 10, show_mode: 'html' });
   await addRule({ name: '正文或', body: '激活|验证', search_scope: 10, show_count: 5 });
   await addRule({ name: '等值规则', sender: 'eq@s.com', match_type: 'equal', search_scope: 10, show_count: 5 });
+  await addRule({ name: '未绑定规则', sender: 'a1@s.com', search_scope: 10 });
+
+  // ===== 2.5) 邮箱 ↔ 规则绑定（可多选） =====
+  const rl = j(await call(worker, env, '/api/rules', { headers: H(cookie) })).items;
+  const rid = {};
+  for (const it of rl) rid[it.name] = it.id;
+  const mb1 = sqlite.prepare('SELECT id FROM mailboxes WHERE address = ?').get('rule1@example.com');
+  const mb2 = sqlite.prepare('SELECT id FROM mailboxes WHERE address = ?').get('rule2@example.com');
+  await call(worker, env, '/api/mailboxes/' + mb1.id, {
+    method: 'PUT',
+    body: { rule_ids: [rid['数量规则'], rid['范围规则'], rid['屏蔽规则'], rid['字符规则'], rid['停用规则'], rid['HTML规则'], rid['正文或']] },
+    headers: H(cookie),
+  });
+  await call(worker, env, '/api/mailboxes/' + mb2.id, {
+    method: 'PUT',
+    body: { rule_ids: [rid['等值规则']] },
+    headers: H(cookie),
+  });
+  // 列表返回关联规则（含名称），供「规则名称」列展示
+  const mbList = j(await call(worker, env, '/api/mailboxes?scope=rule', { headers: H(cookie) })).items;
+  const m1 = mbList.find((x) => x.address === 'rule1@example.com');
+  ok(m1 && m1.rules.length === 7, '列表返回关联规则（7 条）');
+  ok(!!(m1 && m1.rules.find((x) => x.name === '数量规则')), '关联规则带规则名称');
+  // 新建时直接带 rule_ids；不带绑定 → 查询码页提示暂无关联规则
+  r = await call(worker, env, '/api/mailboxes', {
+    method: 'POST',
+    body: { address: 'rule3@example.com', rule: 1, rule_ids: [rid['数量规则']] },
+    headers: H(cookie),
+  });
+  const code3 = j(r).code;
+  const m3 = j(await call(worker, env, '/api/mailboxes?scope=rule&q=rule3', { headers: H(cookie) })).items[0];
+  ok(m3.rules.length === 1 && m3.rules[0].name === '数量规则', '新建邮箱时绑定生效');
+  r = await call(worker, env, '/api/mailboxes', { method: 'POST', body: { address: 'rule4@example.com', rule: 1 }, headers: H(cookie) });
+  const code4 = j(r).code;
 
   // ===== 3) 规则邮箱查询码页：规则执行链 =====
   const page1 = (await call(worker, env, '/' + code1)).body;
@@ -170,6 +205,11 @@ async function main() {
   ok(page1.includes('iframe') && page1.includes('标题页'), '显示方式：HTML 邮件走 iframe 渲染');
   ok(page1.includes('这封包含验证字眼') && !page1.includes('这封无关紧要'), '匹配判定：正文多关键词 | 为或');
   ok(!page1.includes('点击查看'), '旧查看方式（历史列表）对规则邮箱已清除');
+  ok(!page1.includes('未绑定规则'), '绑定：未关联的规则不参与查询码查看');
+  const page3 = (await call(worker, env, '/' + code3)).body;
+  ok(page3.includes('暂无匹配内容'), '有绑定但无匹配邮件 → 暂无匹配内容');
+  const page4 = (await call(worker, env, '/' + code4)).body;
+  ok(page4.includes('暂无关联规则'), '无绑定规则 → 提示暂无关联规则');
 
   // 范围规则独立验证：搜索范围 1 → 只圈定最近 1 封（F内容 封），E内容 封不进链
   ok(page1.includes('F内容') && !page1.includes('E内容'), '搜索范围：只看最近 X 封收件（范围外不参与匹配）');
@@ -182,6 +222,20 @@ async function main() {
   // ===== 5) 回归：普通邮箱查询码页仍是旧查看方式 =====
   const pageAll = (await call(worker, env, '/' + codeAll)).body;
   ok(pageAll.includes('点击查看'), '普通邮箱：旧查看方式保留');
+
+  // ===== 5.5) 绑定替换 + 删规则同步清理绑定 =====
+  await addRule({ name: '待删规则', sender: 'eq@s.com', search_scope: 10 });
+  const delId = j(await call(worker, env, '/api/rules?q=待删规则', { headers: H(cookie) })).items[0].id;
+  await call(worker, env, '/api/mailboxes/' + mb2.id, {
+    method: 'PUT',
+    body: { rule_ids: [rid['等值规则'], delId] },
+    headers: H(cookie),
+  });
+  let m2 = j(await call(worker, env, '/api/mailboxes?scope=rule&q=rule2', { headers: H(cookie) })).items[0];
+  ok(m2.rules.length === 2, 'PUT rule_ids 覆盖式替换绑定');
+  await call(worker, env, '/api/rules', { method: 'DELETE', body: { ids: [delId] }, headers: H(cookie) });
+  m2 = j(await call(worker, env, '/api/mailboxes?scope=rule&q=rule2', { headers: H(cookie) })).items[0];
+  ok(m2.rules.length === 1 && m2.rules[0].name === '等值规则', '删除规则后绑定同步清理');
 
   // ===== 6) 查询码不存在 =====
   const miss = await call(worker, env, '/no-such-code-xx');

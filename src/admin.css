@@ -431,6 +431,20 @@ td.col-r .act { justify-content: center; }
   color: var(--text-1); cursor: pointer;
 }
 
+/* ===== 规则名称 带框按钮（规则邮箱列表）：点击锚定到规则管理对应规则 ===== */
+.rule-chip {
+  display: inline-block; margin: 2px 4px 2px 0; padding: 2px 10px;
+  border: 1px solid var(--primary); border-radius: 6px; background: var(--primary-weak);
+  color: var(--primary); font-size: 12px; line-height: 1.6; cursor: pointer;
+  font-family: inherit;
+}
+.rule-chip:hover { background: var(--primary); color: #fff; }
+.row-flash { animation: rowFlash 2.2s ease; }
+@keyframes rowFlash {
+  0% { background: #fff7e0; }
+  100% { background: transparent; }
+}
+
 /* ===== 分页 ===== */
 /* ===== 分页（Naive UI Pagination 规格：激活页 primary 填充、‹ › 带边框）=====
    结构：「共 N 条」+「‹ 页码 ›」+「N/页」三段整体靠右紧凑排列，无跳页器 ===== */
