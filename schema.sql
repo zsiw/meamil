@@ -35,7 +35,12 @@ CREATE TABLE IF NOT EXISTS rules (
   body       TEXT DEFAULT '',
   match_type TEXT DEFAULT 'contains',
   status     INTEGER DEFAULT 1,
-  created_at TEXT
+  created_at TEXT,
+  search_scope INTEGER DEFAULT 5,
+  show_count   INTEGER DEFAULT 1,
+  show_mode    TEXT DEFAULT 'text',
+  block_list   TEXT DEFAULT '[]',
+  show_chars   INTEGER DEFAULT 500
 );
 
 CREATE TABLE IF NOT EXISTS emails (
@@ -87,6 +92,11 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   body       正文匹配（多关键词用 | 分隔）
 --   match_type 匹配方式：contains（包含，默认）/ equal（等值）
 --   status     启用状态（1/0，滑动开关）
+--   search_scope 搜索范围：取最近 N 封收件参与匹配（默认 5，即前 5 封最新收件）
+--   show_count   显示数量：展示最近 N 封（默认 1，即最新一封收邮件）；HTML/纯文本都适用
+--   show_mode    显示方式：text（纯文本，默认）/ html
+--   block_list   屏蔽清单：[{start,end}] JSON（开始/结尾文本组合，可多个）；只适用于纯文本显示
+--   show_chars   显示字符数：纯文本截断上限（默认 500 个）；只适用于纯文本显示
 -- domains 表字段说明：
 --   status       启用状态（1/0，域名活动后才能开启）
 --   nameservers  Cloudflare 名称服务器（换行分隔，通常两条）

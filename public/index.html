@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.784f9fa6.css">
+<link rel="stylesheet" href="/assets/admin.0a4bdf1c.css">
 </head>
 <body>
 
@@ -629,6 +629,22 @@
           <label><input type="radio" name="ru-match" value="contains"> 包含</label>
           <label><input type="radio" name="ru-match" value="equal" checked> 等值</label>
         </div>
+        <div class="ru-row"><span class="ru-lab ru-lab-wide">搜索范围</span><input class="field" id="ru-search-scope" type="number" min="1" step="1" value="5"><span class="hint" style="margin:0">默认前 5 封最新收件</span></div>
+        <div class="ru-row"><span class="ru-lab ru-lab-wide">显示数量</span><input class="field" id="ru-show-count" type="number" min="1" step="1" value="1"><span class="hint" style="margin:0">默认最新一封收邮件，HTML/纯文本都适用</span></div>
+        <div class="radio-line" style="margin-top:12px">
+          <span>显示方式</span>
+          <label><input type="radio" name="ru-show-mode" value="html"> HTML</label>
+          <label><input type="radio" name="ru-show-mode" value="text" checked> 纯文本</label>
+        </div>
+        <div id="ru-block-wrap" style="margin-top:12px">
+          <div class="radio-line" style="margin-bottom:4px">
+            <span>屏蔽清单</span>
+            <span class="hint" style="margin:0">开始/结尾文本组合，可设置多个；只适用于纯文本显示</span>
+          </div>
+          <div id="ru-block-list"></div>
+          <div style="margin-top:10px"><button class="btn btn-ghost" id="ru-block-add" type="button">＋ 添加组合</button></div>
+        </div>
+        <div class="ru-row"><span class="ru-lab ru-lab-wide">显示字符数</span><input class="field" id="ru-show-chars" type="number" min="1" step="1" value="500"><span class="hint" style="margin:0">默认 500 个，只适用于纯文本显示</span></div>
       </div>
       <div id="ru-batch-wrap" style="display:none">
         <div class="radio-line" id="ru-sep-row">
@@ -685,7 +701,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.57a3ac35.js"></script>
+<script src="/assets/admin.6ae253e4.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

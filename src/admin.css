@@ -355,6 +355,13 @@ td.col-r .act { justify-content: center; }
 #ru-single-wrap .ru-row:first-child { margin-top: 0; }
 .ru-lab { flex-shrink: 0; width: 52px; text-align: right; font-size: 13px; color: var(--text-2); }
 #ru-single-wrap .ru-row .field { flex: 1; min-width: 0; margin-top: 0; }
+/* 显示设置行：数字输入框定宽，说明文字占剩余空间；屏蔽清单行复用 .ru-row */
+.ru-lab-wide { width: 78px; }
+#ru-single-wrap .ru-row .field[type="number"] { flex: 0 0 96px; }
+.ru-row .hint { flex: 1 1 auto; min-width: 0; line-height: 1.5; margin: 0; }
+.ru-block-row .ru-lab { width: 44px; }
+.ru-block-row .act { flex-shrink: 0; }
+.ru-row .field:disabled, .ru-row .act:disabled, .ru-block-row input:disabled { opacity: .55; cursor: not-allowed; }
 
 /* ===== 删除提示里的锚点：跳转到「规则邮箱」定位该邮箱 ===== */
 .jump-link {

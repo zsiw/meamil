@@ -257,7 +257,7 @@ async function initDB(db) {
       'CREATE TABLE IF NOT EXISTS mailboxes (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT)'
     ),
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT)'
+      'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
     ),
     db.prepare(
       'CREATE TABLE IF NOT EXISTS emails (id INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT, from_name TEXT, from_addr TEXT, to_addr TEXT, subject TEXT, preview TEXT, body_html TEXT, body_text TEXT, received_at TEXT)'
@@ -318,6 +318,20 @@ async function initDB(db) {
       await db.prepare('ALTER TABLE rules ADD COLUMN status INTEGER DEFAULT 1').run();
     } catch (e) {}
     await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '5').run();
+  }
+  if (schemaVer < 6) {
+    // 规则表补充显示设置：搜索范围/显示数量/显示方式/屏蔽清单/显示字符数（新建库已含这些列，ALTER 失败则忽略）
+    const alters = [
+      'ALTER TABLE rules ADD COLUMN search_scope INTEGER DEFAULT 5',
+      'ALTER TABLE rules ADD COLUMN show_count INTEGER DEFAULT 1',
+      "ALTER TABLE rules ADD COLUMN show_mode TEXT DEFAULT 'text'",
+      "ALTER TABLE rules ADD COLUMN block_list TEXT DEFAULT '[]'",
+      'ALTER TABLE rules ADD COLUMN show_chars INTEGER DEFAULT 500',
+    ];
+    for (const sql of alters) {
+      try { await db.prepare(sql).run(); } catch (e) {}
+    }
+    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '6').run();
   }
   // 该索引依赖 query_code 列，必须在上方 ALTER 之后创建（IF NOT EXISTS 幂等）
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_mailboxes_code ON mailboxes (query_code)').run();
@@ -796,7 +810,26 @@ async function generateRandomMailboxes(db, body) {
   return json({ ok: true, added, skipped, total: count, results });
 }
 
-/* 校验并规范化规则字段：name 必填，sender/recipient/body 至少一项，match_type 等值/包含 */
+/* 屏蔽清单归一化：[{start,end}] 数组或 JSON 字符串 → JSON 字符串；全空组合丢弃，最多 50 组 */
+function normalizeBlockList(v) {
+  let arr = v;
+  if (typeof arr === 'string') {
+    try { arr = JSON.parse(arr); } catch (e) { arr = []; }
+  }
+  if (!Array.isArray(arr)) arr = [];
+  const out = [];
+  for (const it of arr) {
+    const start = String((it && it.start) || '').trim();
+    const end = String((it && it.end) || '').trim();
+    if (!start && !end) continue;
+    out.push({ start, end });
+    if (out.length >= 50) break;
+  }
+  return JSON.stringify(out);
+}
+
+/* 校验并规范化规则字段：name 必填，sender/recipient/body 至少一项，match_type 等值/包含；
+   显示设置（search_scope/show_count/show_mode/block_list/show_chars）带默认值与范围钳制 */
 function normalizeRule(input, base) {
   const pick = (k, d) => (input[k] !== undefined ? String(input[k] ?? '') : base ? String(base[k] ?? '') : d);
   const name = pick('name', '').trim();
@@ -806,9 +839,26 @@ function normalizeRule(input, base) {
   let mt = pick('match_type', base ? base.match_type : 'contains').trim();
   mt = mt === 'equal' || mt === '等值' ? 'equal' : 'contains';
   const status = input.status !== undefined ? (input.status ? 1 : 0) : base ? (base.status ? 1 : 0) : 1;
+  const pickInt = (k, d, lo, hi) => {
+    let v = input[k] !== undefined ? parseInt(input[k], 10) : base ? parseInt(base[k], 10) : NaN;
+    if (!Number.isFinite(v)) v = d;
+    return Math.max(lo, Math.min(hi, v));
+  };
+  // 搜索范围：取最近 N 封收件参与匹配（默认前 5 封最新收件）
+  const search_scope = pickInt('search_scope', 5, 1, 1000);
+  // 显示数量：展示最近 N 封（默认最新一封），HTML/纯文本都适用
+  const show_count = pickInt('show_count', 1, 1, 1000);
+  // 显示方式：text（纯文本，默认）/ html
+  let sm = pick('show_mode', base ? base.show_mode : 'text').trim().toLowerCase();
+  const show_mode = sm === 'html' ? 'html' : 'text';
+  // 屏蔽清单：开始/结尾文本组合（仅纯文本显示适用），未传则沿用原值
+  const blockRaw = input.block_list !== undefined ? input.block_list : base ? base.block_list : undefined;
+  const block_list = normalizeBlockList(blockRaw === undefined ? '[]' : blockRaw);
+  // 显示字符数：纯文本截断上限（默认 500 个，仅纯文本显示适用）
+  const show_chars = pickInt('show_chars', 500, 1, 100000);
   if (!name) return { error: '规则名称不能为空' };
   if (!sender && !recipient && !body) return { error: '发件人、收件人、正文至少填写一项' };
-  return { name, sender, recipient, body, match_type: mt, status };
+  return { name, sender, recipient, body, match_type: mt, status, search_scope, show_count, show_mode, block_list, show_chars };
 }
 
 /* 批量添加规则：逐行校验，重名跳过，失败行回传明细 */
@@ -837,8 +887,8 @@ async function addRulesBatch(db, items) {
     }
     seen.add(r.name);
     await db
-      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, status, created_at) VALUES (?,?,?,?,?,?,?)')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO())
+      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
       .run();
     added++;
     results.push({ line, ok: true });
@@ -1073,7 +1123,7 @@ async function handleApi(request, env, url) {
   /* 规则管理 */
   if (path === '/api/rules' && method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
-    let sql = 'SELECT id, name, sender, recipient, body, match_type, status, created_at FROM rules WHERE 1=1';
+    let sql = 'SELECT id, name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars FROM rules WHERE 1=1';
     const binds = [];
     if (q) {
       sql += ' AND (LOWER(name) LIKE ? OR LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ?)';
@@ -1095,8 +1145,8 @@ async function handleApi(request, env, url) {
     const dup = await db.prepare('SELECT id FROM rules WHERE name = ?').bind(r.name).first();
     if (dup) return json({ error: '规则名称已存在' }, 400);
     await db
-      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, status, created_at) VALUES (?,?,?,?,?,?,?)')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO())
+      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
       .run();
     await logActivity(db, 'rule', '新增规则 ' + r.name);
     return json({ ok: true });
@@ -1108,7 +1158,7 @@ async function handleApi(request, env, url) {
     const old = await db.prepare('SELECT * FROM rules WHERE id = ?').bind(id).first();
     if (!old) return json({ error: '规则不存在' }, 404);
     // 仅传 status（表格滑动开关）→ 只切状态，不校验/改写其它字段
-    if (body.status !== undefined && body.name === undefined && body.sender === undefined && body.recipient === undefined && body.body === undefined && body.match_type === undefined) {
+    if (body.status !== undefined && body.name === undefined && body.sender === undefined && body.recipient === undefined && body.body === undefined && body.match_type === undefined && body.search_scope === undefined && body.show_count === undefined && body.show_mode === undefined && body.block_list === undefined && body.show_chars === undefined) {
       const st = body.status ? 1 : 0;
       await db.prepare('UPDATE rules SET status = ? WHERE id = ?').bind(st, id).run();
       await logActivity(db, 'rule', (st ? '启用' : '停用') + '规则 ' + old.name);
@@ -1119,8 +1169,8 @@ async function handleApi(request, env, url) {
     const dup = await db.prepare('SELECT id FROM rules WHERE name = ? AND id != ?').bind(r.name, id).first();
     if (dup) return json({ error: '规则名称已存在' }, 400);
     await db
-      .prepare('UPDATE rules SET name = ?, sender = ?, recipient = ?, body = ?, match_type = ?, status = ? WHERE id = ?')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, id)
+      .prepare('UPDATE rules SET name = ?, sender = ?, recipient = ?, body = ?, match_type = ?, status = ?, search_scope = ?, show_count = ?, show_mode = ?, block_list = ?, show_chars = ? WHERE id = ?')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars, id)
       .run();
     await logActivity(db, 'rule', '修改规则 ' + r.name);
     return json({ ok: true });

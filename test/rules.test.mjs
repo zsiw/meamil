@@ -2,7 +2,8 @@
  * 规则管理 API 测试（node --experimental-sqlite test/rules.test.mjs）
  *
  * 覆盖：单个添加、列表、字段校验（名称必填/至少一项匹配/重名）、
- *       等值/包含 归一化、四字段搜索、修改、批量添加（含跳过/失败）、批量删除。
+ *       等值/包含 归一化、四字段搜索、修改、批量添加（含跳过/失败）、批量删除、
+ *       显示设置（搜索范围/显示数量/显示方式/屏蔽清单/显示字符数：默认值、沿用、钳制）。
  * 零依赖（仅 Node 内置 node:sqlite），退出码 0 = 通过。
  */
 import { DatabaseSync } from 'node:sqlite';
@@ -202,6 +203,63 @@ async function main() {
   await call(worker, env, '/api/rules/' + sid, { method: 'PUT', body: { name: '状态规则', sender: 's@x.com', status: 0 }, headers: H(cookie) });
   list = await call(worker, env, '/api/rules?q=状态规则', { headers: H(cookie) });
   eq(list.body.items[0].status, 0, '全量修改携带 status=0 生效');
+
+  // 12) 显示设置：默认值 / 显式值 / 未传沿用 / 范围钳制 / 屏蔽清单过滤
+  r = await call(worker, env, '/api/rules', { method: 'POST', body: { name: '显示默认', sender: 'd@x.com' }, headers: H(cookie) });
+  eq(r.body.ok, true, '显示默认添加 ok');
+  list = await call(worker, env, '/api/rules?q=显示默认', { headers: H(cookie) });
+  const dft = list.body.items[0];
+  eq(dft.search_scope, 5, '默认搜索范围=5（前 5 封最新收件）');
+  eq(dft.show_count, 1, '默认显示数量=1（最新一封）');
+  eq(dft.show_mode, 'text', '默认显示方式=纯文本');
+  eq(JSON.parse(dft.block_list), [], '默认屏蔽清单为空');
+  eq(dft.show_chars, 500, '默认显示字符数=500');
+
+  r = await call(worker, env, '/api/rules', {
+    method: 'POST',
+    body: {
+      name: '显示自定义',
+      sender: 'c@x.com',
+      search_scope: 8,
+      show_count: 2,
+      show_mode: 'html',
+      block_list: [{ start: '广告开始', end: '广告结束' }, { start: '', end: '' }, { start: '页脚', end: '' }],
+      show_chars: 300,
+    },
+    headers: H(cookie),
+  });
+  eq(r.body.ok, true, '显示自定义添加 ok');
+  list = await call(worker, env, '/api/rules?q=显示自定义', { headers: H(cookie) });
+  const cst = list.body.items[0];
+  eq(cst.search_scope, 8, '搜索范围=8');
+  eq(cst.show_count, 2, '显示数量=2');
+  eq(cst.show_mode, 'html', '显示方式=html');
+  eq(JSON.parse(cst.block_list), [{ start: '广告开始', end: '广告结束' }, { start: '页脚', end: '' }], '屏蔽清单过滤全空组合、保序');
+  eq(cst.show_chars, 300, '显示字符数=300');
+
+  // PUT 未传显示设置 → 沿用原值
+  await call(worker, env, '/api/rules/' + cst.id, {
+    method: 'PUT',
+    body: { name: '显示自定义V2', sender: 'c@x.com' },
+    headers: H(cookie),
+  });
+  list = await call(worker, env, '/api/rules?q=显示自定义V2', { headers: H(cookie) });
+  eq(list.body.items[0].show_chars, 300, 'PUT 未传显示设置 → 沿用原值（show_chars）');
+  eq(JSON.parse(list.body.items[0].block_list).length, 2, 'PUT 未传屏蔽清单 → 沿用原值');
+
+  // PUT 传新值覆盖 + 范围钳制
+  await call(worker, env, '/api/rules/' + cst.id, {
+    method: 'PUT',
+    body: { name: '显示自定义V2', sender: 'c@x.com', search_scope: 0, show_count: 9999, show_mode: '纯文本', block_list: [], show_chars: 200 },
+    headers: H(cookie),
+  });
+  list = await call(worker, env, '/api/rules?q=显示自定义V2', { headers: H(cookie) });
+  const v2 = list.body.items[0];
+  eq(v2.search_scope, 1, '搜索范围钳制下限=1');
+  eq(v2.show_count, 1000, '显示数量钳制上限=1000');
+  eq(v2.show_mode, 'text', '显示方式 纯文本 → text');
+  eq(JSON.parse(v2.block_list), [], '传空数组清空屏蔽清单');
+  eq(v2.show_chars, 200, '显示字符数=200');
 
   console.log('通过 ' + passed + ' 项断言，全部通过 ✅');
   if (failures.length) {

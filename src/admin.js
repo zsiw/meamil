@@ -672,6 +672,54 @@ function setRuMode(mode){
   $('ru-batch-wrap').style.display = mode === 'batch' ? '' : 'none';
 }
 
+/* ---- 显示设置：屏蔽清单（开始/结尾组合，可多个） + 纯文本限定项联动 ---- */
+function ruBlockRowHtml(){
+  return '<div class="ru-row ru-block-row">' +
+    '<span class="ru-lab">开始</span><input class="field ru-block-start" placeholder="开始文本">' +
+    '<span class="ru-lab">结尾</span><input class="field ru-block-end" placeholder="结束文本">' +
+    '<button class="act danger ru-block-del" type="button">删除</button></div>';
+}
+
+function renderRuBlockRows(list){
+  var wrap = $('ru-block-list');
+  if (!list || !list.length) list = [{ start: '', end: '' }];
+  var html = '';
+  for (var i = 0; i < list.length; i++) html += ruBlockRowHtml();
+  wrap.innerHTML = html;
+  var rows = wrap.querySelectorAll('.ru-block-row');
+  for (var j = 0; j < rows.length; j++) {
+    rows[j].querySelector('.ru-block-start').value = list[j].start || '';
+    rows[j].querySelector('.ru-block-end').value = list[j].end || '';
+    rows[j].querySelector('.ru-block-del').addEventListener('click', function(){
+      var row = this.parentNode;
+      row.parentNode.removeChild(row);
+      if (!$('ru-block-list').querySelector('.ru-block-row')) renderRuBlockRows(null);
+    });
+  }
+}
+
+function getRuBlockList(){
+  var rows = $('ru-block-list').querySelectorAll('.ru-block-row');
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var s = rows[i].querySelector('.ru-block-start').value.trim();
+    var e = rows[i].querySelector('.ru-block-end').value.trim();
+    if (s || e) out.push({ start: s, end: e });
+  }
+  return out;
+}
+
+// 显示方式 = HTML 时，屏蔽清单/显示字符数（纯文本限定）不可用
+function updateRuShowMode(){
+  var sel = document.querySelector('input[name="ru-show-mode"]:checked');
+  var plainOnly = !sel || sel.value !== 'html';
+  var blk = $('ru-block-wrap');
+  var fields = blk.querySelectorAll('input, button');
+  for (var i = 0; i < fields.length; i++) fields[i].disabled = !plainOnly;
+  $('ru-show-chars').disabled = !plainOnly;
+  $('ru-block-add').disabled = !plainOnly;
+}
+
 function openRuAdd(){
   S.editingRuId = 0;
   $('ru-modal-title').textContent = '添加规则';
@@ -685,6 +733,13 @@ function openRuAdd(){
   $('ru-body').value = '';
   var mr = document.querySelectorAll('input[name="ru-match"]');
   for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === 'equal');
+  $('ru-search-scope').value = '5';
+  $('ru-show-count').value = '1';
+  $('ru-show-chars').value = '500';
+  var sm = document.querySelectorAll('input[name="ru-show-mode"]');
+  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === 'text');
+  renderRuBlockRows(null);
+  updateRuShowMode();
   $('ru-batch-text').value = '';
   $('ru-batch-result').innerHTML = '';
   $('ru-batch-file-name').textContent = '';
@@ -710,6 +765,15 @@ function openRuEdit(id){
   $('ru-body').value = it.body || '';
   var mr = document.querySelectorAll('input[name="ru-match"]');
   for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === (it.match_type === 'equal' ? 'equal' : 'contains'));
+  $('ru-search-scope').value = it.search_scope != null ? it.search_scope : 5;
+  $('ru-show-count').value = it.show_count != null ? it.show_count : 1;
+  $('ru-show-chars').value = it.show_chars != null ? it.show_chars : 500;
+  var sm = document.querySelectorAll('input[name="ru-show-mode"]');
+  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === (it.show_mode === 'html' ? 'html' : 'text'));
+  var blk = [];
+  try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; }
+  renderRuBlockRows(blk);
+  updateRuShowMode();
   $('ru-status').checked = !!it.status;
   openMask('mask-ru');
 }
@@ -804,12 +868,19 @@ async function saveRule(){
   var matchEl = document.querySelector('input[name="ru-match"]:checked');
   var match_type = matchEl ? matchEl.value : 'contains';
   var status = $('ru-status').checked ? 1 : 0;
+  var search_scope = parseInt($('ru-search-scope').value, 10) || 5;
+  var show_count = parseInt($('ru-show-count').value, 10) || 1;
+  var show_chars = parseInt($('ru-show-chars').value, 10) || 500;
+  var smEl = document.querySelector('input[name="ru-show-mode"]:checked');
+  var show_mode = smEl ? smEl.value : 'text';
+  var block_list = getRuBlockList();
+  var payload = { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status, search_scope: search_scope, show_count: show_count, show_mode: show_mode, block_list: block_list, show_chars: show_chars };
   try {
     if (S.editingRuId) {
-      await api('/api/rules/' + S.editingRuId, { method: 'PUT', body: { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status } });
+      await api('/api/rules/' + S.editingRuId, { method: 'PUT', body: payload });
       toast('保存成功');
     } else {
-      await api('/api/rules', { method: 'POST', body: { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status } });
+      await api('/api/rules', { method: 'POST', body: payload });
       toast('添加成功');
     }
     closeMask('mask-ru');
@@ -1617,6 +1688,20 @@ function bind(){
   /* 规则管理 */
   $('ru-add').addEventListener('click', openRuAdd);
   $('ru-modal-save').addEventListener('click', saveRule);
+  $('ru-block-add').addEventListener('click', function(){
+    var wrap = $('ru-block-list');
+    var tmp = document.createElement('div');
+    tmp.innerHTML = ruBlockRowHtml();
+    var row = tmp.firstChild;
+    wrap.appendChild(row);
+    row.querySelector('.ru-block-del').addEventListener('click', function(){
+      var r = this.parentNode;
+      r.parentNode.removeChild(r);
+      if (!$('ru-block-list').querySelector('.ru-block-row')) renderRuBlockRows(null);
+    });
+  });
+  var smRadios = document.querySelectorAll('input[name="ru-show-mode"]');
+  for (var smi = 0; smi < smRadios.length; smi++) smRadios[smi].addEventListener('change', updateRuShowMode);
   $('ru-refresh').addEventListener('click', loadRules);
   $('ru-delete').addEventListener('click', function(){ deleteRules(Object.keys(S.ruSel).map(Number)); });
   $('ru-export').addEventListener('click', openRuExport);
