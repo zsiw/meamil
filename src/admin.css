@@ -340,9 +340,11 @@ td:last-child, th:last-child { text-align: right; }
 th.col-c, td.col-c, th.col-c:last-child, td.col-c:last-child { text-align: center; }
 td.col-c .switch { margin-left: auto; margin-right: auto; }
 
-/* ===== 操作列：按钮保持原始大小；数据行按钮容器撑满单元格，
-   按钮组（文字内容）在容器内居中，整列贴住表格右缘 ===== */
+/* ===== 操作列：列宽收紧到内容实际大小（表头「操作」文字与行内按钮组取最大者），
+   单元格被内容撑满、不留空白；按钮保持原始大小，文字居中 ===== */
 th.col-r, td.col-r, th.col-r:last-child, td.col-r:last-child { text-align: center; }
+/* 自适应布局经典技巧：宽度写 1% 时列会收紧到内容最小宽度（非固定布局的表格生效） */
+th.col-r { width: 1%; }
 td.col-r .row-actions { display: flex; width: 100%; justify-content: center; gap: 8px; }
 td.col-r .act { justify-content: center; }
 
