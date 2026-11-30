@@ -1896,7 +1896,6 @@ function htmlResponse(body, status) {
     '.head{margin-bottom:16px}.head h1{font-size:18px;word-break:break-all}.sub{color:#86909c;font-size:12px;margin-top:6px}' +
     '.empty{padding:48px;text-align:center;color:#c9cdd4}' +
     '.frame{width:100%;height:100vh;border:1px solid #e5e6eb;border-radius:10px;background:#fff}' +
-    '.pub-list-head{color:#86909c;font-size:13px;margin-bottom:8px}' +
     'section+section{margin-top:18px}' +
     '.content-output{font-size:15px;font-weight:500;font-family:"Microsoft YaHei Bold","Microsoft YaHei",sans-serif;word-wrap:break-word;white-space:pre-wrap;margin:0}' +
     '@media (max-width:670px){.content-output{font-size:17px}}' +
@@ -1995,6 +1994,8 @@ function plainTextResponse(content, status) {
  *   → 显示数量（命中里取最新 Y 封）→ 显示方式（HTML / 纯文本）
  *   → 屏蔽清单（仅纯文本：删 开始文本→结尾文本 整段）→ 显示字符数（仅纯文本：最后截断）
  * 所有查询码页都只走这条链（旧查看方式已整体移除）；未绑定规则时提示「暂无关联规则」。
+ * 渲染为老版显示样式（不显示规则名）：纯文本 = usms「时间戳 | 正文」纯文本页（body > pre，左上角起排）；
+ * HTML = 主题头 + 100vh sandbox iframe 整页打印；纯文本结果整页就是 usms 页，含 HTML 块时才用居中打印页。
  */
 
 /* 单条件判定：关键字包含匹配（大小写不敏感）；正文多关键词 | 分隔，任一命中即该条件命中 */
@@ -2089,7 +2090,7 @@ async function renderRuleQuery(db, mb) {
   }
   const rules = bound.filter((r) => r.status);
   if (!rules.length) return htmlResponse('<div class="wrap"><div class="empty">暂无启用规则</div></div>');
-  const sections = [];
+  const parts = [];
   for (const rule of rules) {
     // ① 启用状态：status != 1 的规则不进链（SQL 已过滤）② 搜索范围：最近 X 封收件
     const scope = Math.max(1, Math.min(1000, parseInt(rule.search_scope, 10) || 5));
@@ -2108,16 +2109,18 @@ async function renderRuleQuery(db, mb) {
     // ⑤ 显示方式 → ⑥ 屏蔽清单（仅纯文本）→ ⑦ 显示字符数（仅纯文本）
     const chars = Math.max(1, Math.min(100000, parseInt(rule.show_chars, 10) || 500));
     const blocks = ruleParseBlockList(rule.block_list);
-    let inner = '';
     if (rule.show_mode === 'html') {
       // HTML 打印显示样式（复刻旧查询码页）：主题 + 发件人/收件人/时间 头，正文原样进 100vh sandbox iframe 整页打印
       for (const mail of shown) {
         const html = recvRealHtml(mail) || '<pre>' + escapeHtml(mail.body_text || '') + '</pre>';
-        inner +=
-          '<div class="head" style="margin-top:12px"><h1>' + escapeHtml(mail.subject || '(无主题)') + '</h1>' +
-          '<div class="sub">发件人：' + escapeHtml(mail.from_name ? mail.from_name + ' <' + mail.from_addr + '>' : mail.from_addr) +
-          '　收件人：' + escapeHtml(mail.to_addr) + '　时间：' + fmtPubPlainTime(mail.received_at, tz) + '</div></div>' +
-          '<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(html) + '"></iframe>';
+        parts.push({
+          type: 'html',
+          html:
+            '<div class="head" style="margin-top:12px"><h1>' + escapeHtml(mail.subject || '(无主题)') + '</h1>' +
+            '<div class="sub">发件人：' + escapeHtml(mail.from_name ? mail.from_name + ' <' + mail.from_addr + '>' : mail.from_addr) +
+            '　收件人：' + escapeHtml(mail.to_addr) + '　时间：' + fmtPubPlainTime(mail.received_at, tz) + '</div></div>' +
+            '<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(html) + '"></iframe>',
+        });
       }
     } else {
       // 纯文本样式（复刻旧查询码页 usms.eu.cc 样式）：每封一行「时间戳 | 正文」，条目间空行分隔
@@ -2127,12 +2130,32 @@ async function renderRuleQuery(db, mb) {
         text = wrapLinks(text).replace(/\s+/g, ' ').trim();
         lines.push(fmtPubPlainTime(mail.received_at, tz) + ' | ' + ruleTruncateChars(text, chars));
       }
-      inner += '<pre class="content-output">' + escapeHtml(lines.join('\n\n')) + '</pre>';
+      parts.push({ type: 'text', lines: lines });
     }
-    sections.push('<section><div class="pub-list-head">' + escapeHtml(rule.name) + '</div>' + inner + '</section>');
   }
-  if (!sections.length) return htmlResponse('<div class="wrap"><div class="empty">暂无匹配内容</div></div>');
-  return htmlResponse('<div class="wrap">' + sections.join('') + '</div>');
+  // 整页渲染（老样式：不显示规则名）
+  if (!parts.length) {
+    // 无命中：启用规则全是纯文本 → 老 usms 纯文本页；含 HTML 规则 → HTML 空页
+    if (rules.some((r) => r.show_mode === 'html')) return htmlResponse('<div class="wrap"><div class="empty">暂无匹配内容</div></div>');
+    return plainTextResponse('暂无匹配内容');
+  }
+  const textLines = [];
+  let hasHtml = false;
+  for (const p of parts) {
+    if (p.type === 'html') hasHtml = true;
+    else textLines.push(...p.lines);
+  }
+  if (!hasHtml) {
+    // 纯文本结果：整页 = 老 usms 纯文本页（body > pre，左上角起排、无居中容器、无规则名）
+    return plainTextResponse(textLines.join('\n\n'));
+  }
+  // 含 HTML 打印块：老 HTML 打印页（居中 960 栏）；纯文本块仍以 usms 样式 pre 呈现
+  let inner = '';
+  for (const p of parts) {
+    if (p.type === 'html') inner += '<section>' + p.html + '</section>';
+    else if (p.lines.length) inner += '<section><pre class="content-output">' + escapeHtml(p.lines.join('\n\n')) + '</pre></section>';
+  }
+  return htmlResponse('<div class="wrap">' + inner + '</div>');
 }
 
 /* 公开查询页（/<查询码>）：唯一查询码 query_code，统一走规则执行链渲染。

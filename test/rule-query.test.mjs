@@ -5,7 +5,8 @@
  *   启用状态 → 搜索范围 → 匹配判定（等值=条件全部满足 / 包含=任一满足，关键字包含）→ 显示数量
  *   → 显示方式（HTML/纯文本）→ 屏蔽清单（仅纯文本）→ 显示字符数（仅纯文本）
  * 另含：绑定增删改查（未绑定不参与、新建可带 rule_ids、删规则同步清理）、
- *   单查询码全局唯一、旧查看方式（历史列表 / ?m= 指定邮件 / 纯文本页）已彻底移除。
+ *   单查询码全局唯一、旧查看方式（历史列表 / ?m= 指定邮件 / 显示封数）已彻底移除；
+ *   显示样式=老版（纯文本=usms「时间戳 | 正文」整页、HTML=主题头+100vh 打印，均不显示规则名）。
  * 零依赖（仅 Node 内置 node:sqlite），退出码 0 = 通过。
  */
 import { DatabaseSync } from 'node:sqlite';
@@ -181,14 +182,15 @@ async function main() {
 
   // ===== 3) 查询码页：统一走规则执行链 =====
   const page1 = (await call(worker, env, '/' + code1)).body;
-  ok(page1.includes('数量规则') && page1.includes('范围规则') && page1.includes('屏蔽规则'), '启用规则按名渲染');
-  ok(page1.includes('字符规则') && page1.includes('HTML规则') && page1.includes('正文或'), '启用规则按名渲染（续）');
+  ok(!page1.includes('数量规则') && !page1.includes('范围规则') && !page1.includes('屏蔽规则') && !page1.includes('字符规则') && !page1.includes('HTML规则') && !page1.includes('正文或'), '老样式：规则名不上查询码页（纯文本/HTML 均不显示）');
   ok(!page1.includes('停用规则'), '启用状态：停用规则整条链不跑');
+  ok((page1.match(/D内容/g) || []).length === 1, '启用状态：停用规则零产出（同一封不重复渲染）');
   ok(page1.includes('D内容') && page1.includes('C内容') && !page1.includes('B内容'), '显示数量：命中里只取最新 2 封（新→旧）');
   ok(!page1.includes('普通邮箱内容') && !page1.includes('精确'), '匹配判定：不匹配的邮件不展示');
   ok(!page1.includes('垃圾内容') && page1.includes('尾巴'), '屏蔽清单：开始→结尾整段删除（含标记）');
   ok(page1.includes('一二三四') && !page1.includes('五六七八九十'), '显示字符数：纯文本截断到 4 字符');
   ok(page1.includes('iframe') && page1.includes('标题页'), '显示方式：HTML 邮件走 iframe 渲染');
+  ok(page1.includes('class="wrap"') && page1.includes('class="content-output"'), '混合页：HTML 打印页外壳 + 纯文本 usms 样式块');
   ok(page1.includes('这封包含验证字眼') && !page1.includes('这封无关紧要'), '匹配判定：正文多关键词 | 为或');
   ok(!page1.includes('点击查看'), '旧查看方式（历史列表）已彻底移除');
   ok(!page1.includes('未绑定规则'), '绑定：未关联的规则不参与查询码查看');
@@ -202,10 +204,11 @@ async function main() {
 
   // ===== 4) 第二个邮箱：匹配方式 等值 vs 包含 =====
   const page2 = (await call(worker, env, '/' + code2)).body;
-  ok(page2.includes('等值规则') && page2.includes('精确一'), '等值（单条件）：关键字命中才通过');
+  ok(page2.includes('class="content-output"') && !page2.includes('class="wrap"'), '纯文本结果整页 = 老 usms 纯文本页（左上角起排、无居中容器）');
+  ok(page2.includes('精确一'), '等值（单条件）：关键字命中才通过');
   ok(!page2.includes('精确二'), '关键字 eq@s.com 不含于 eq2@s.com，不命中');
-  ok(!page2.includes('与规则'), '等值：条件要全部满足（发件人对/正文不对的邮件不通过）');
-  ok(page2.includes('或规则') && page2.includes('关键词X') && page2.includes('关键词Y'), '包含：任一条件满足即通过（发件人命中、正文命中的都展示）');
+  ok((page2.match(/关键词X/g) || []).length === 1 && (page2.match(/关键词Y/g) || []).length === 1, '等值：条件要全部满足（与规则零产出，命中行不重复）');
+  ok(page2.includes('关键词X') && page2.includes('关键词Y'), '包含：任一条件满足即通过（发件人命中、正文命中的都展示）');
 
   // ===== 5) 不绑规则的邮箱也走规则链，不再回落旧查看方式 =====
   const pageAll = (await call(worker, env, '/' + codeAll)).body;
