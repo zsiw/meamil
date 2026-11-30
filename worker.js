@@ -2019,7 +2019,7 @@ function htmlResponse(body, status) {
     '*{box-sizing:border-box;margin:0;padding:0}' +
     'body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2329;font-size:14px}' +
     '.wrap{max-width:960px;margin:0 auto;padding:24px 16px}' +
-    '.head{margin-bottom:16px}.head h1{font-size:18px;word-break:break-all}.sub{color:#86909c;font-size:12px;margin-top:6px}' +
+    'summary.head{cursor:pointer}.mail[open]>summary.head{margin-bottom:16px}.head h1{font-size:18px;word-break:break-all}.sub{color:#86909c;font-size:12px;margin-top:6px}' +
     '.empty{padding:48px;text-align:center;color:#c9cdd4}' +
     '.frame{width:100%;height:100vh;border:1px solid #e5e6eb;border-radius:10px;background:#fff}' +
     'section+section{margin-top:18px}' +
@@ -2120,7 +2120,8 @@ function plainTextResponse(content, status) {
  *   → 屏蔽清单（仅纯文本：删 开始文本→结尾文本 整段）→ 显示字符数（仅纯文本：最后截断）
  * 所有查询码页都只走这条链（旧查看方式已整体移除）；未绑定规则时提示「暂无关联规则」。
  * 渲染为老版显示样式（不显示规则名）：纯文本 = usms「时间戳 | 正文」纯文本页（body > pre，左上角起排）；
- * HTML = 主题头 + 100vh sandbox iframe 整页打印；纯文本结果整页就是 usms 页，含 HTML 块时才用居中打印页。
+ * HTML = 主题头 + 100vh sandbox iframe 整页打印（全页第 1 封正文默认展开、其余默认折叠，点标题展开/收起）；
+ * 纯文本结果整页就是 usms 页，含 HTML 块时才用居中打印页。
  */
 
 /* 单条件判定：关键字包含匹配（大小写不敏感）；正文多关键词 | 分隔，任一命中即该条件命中 */
@@ -2221,6 +2222,7 @@ async function renderRuleQuery(db, mb) {
   const rules = bound.filter((r) => r.status);
   if (!rules.length) return htmlResponse('<div class="wrap"><div class="empty">暂无启用规则</div></div>');
   const parts = [];
+  let htmlSeq = 0; // HTML 模式：全页第 1 封正文默认展开，其余默认折叠（点标题切换）
   // ② 搜索范围：每条规则各自「最近 X 封收件」（钳制到 1..1000）。
   //    所有规则查的是同一邮箱、同一排序的同一批邮件，只是 LIMIT 不同；
   //    故一次性取「最大搜索范围」的前缀，循环内按各自范围内存切片，
@@ -2259,16 +2261,20 @@ async function renderRuleQuery(db, mb) {
     const chars = Math.max(1, Math.min(100000, parseInt(rule.show_chars, 10) || 500));
     const blocks = ruleParseBlockList(rule.block_list);
     if (rule.show_mode === 'html') {
-      // HTML 打印显示样式（复刻旧查询码页）：主题 + 发件人/收件人/时间 头，正文原样进 100vh sandbox iframe 整页打印
+      // HTML 打印显示样式（复刻旧查询码页）：主题 + 发件人/收件人/时间 头，正文原样进 100vh sandbox iframe 整页打印；
+      // 全页第 1 封正文默认展开（details open），其余默认折叠，点标题展开/收起
       for (const mail of shown) {
         const html = recvRealHtml(mail) || '<pre>' + escapeHtml(mail.body_text || '') + '</pre>';
+        const openAttr = htmlSeq++ === 0 ? ' open' : '';
         parts.push({
           type: 'html',
           html:
-            '<div class="head" style="margin-top:12px"><h1>' + escapeHtml(mail.subject || '(无主题)') + '</h1>' +
+            '<details class="mail" style="margin-top:12px"' + openAttr + '>' +
+            '<summary class="head"><h1>' + escapeHtml(mail.subject || '(无主题)') + '</h1>' +
             '<div class="sub">发件人：' + escapeHtml(mail.from_name ? mail.from_name + ' <' + mail.from_addr + '>' : mail.from_addr) +
-            '　收件人：' + escapeHtml(mail.to_addr) + '　时间：' + fmtPubPlainTime(mail.received_at, tz) + '</div></div>' +
-            '<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(html) + '"></iframe>',
+            '　收件人：' + escapeHtml(mail.to_addr) + '　时间：' + fmtPubPlainTime(mail.received_at, tz) + '</div></summary>' +
+            '<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(html) + '"></iframe>' +
+            '</details>',
         });
       }
     } else {
