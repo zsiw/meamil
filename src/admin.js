@@ -7,7 +7,7 @@ var S = {
   emSel: {}, emPage: 1, emTotal: 0, emQuery: '', emSortKey: 'received_at', emSortDir: 'desc', emSize: 20,
   dmItems: [], dmSel: {}, dmQuery: '', dmFilter: '', dmSortKey: 'domain', dmSortDir: 'asc', dmPage: 1, dmSize: 20,
   cfConfigured: false, cfMasked: '', cfAccount: '', cfWorker: 'meamil', cfType: 'user', cfToken: '',
-  cfg: null, editingMbId: 0, viewMail: null, viewRawMode: false, mbrDomMode: 'round',
+  cfg: null, editingMbId: 0, viewMail: null, viewMode: 'body', mbrDomMode: 'round',
   ruSel: {}, ruIndex: {}, ruItems: [], ruQuery: '', ruPage: 1, ruSize: 20, editingRuId: 0, ruExportSep: 'tab', ruJump: 0, mbRuleOpts: [],
   captchaEnabled: false, captchaToken: ''
 };
@@ -1138,7 +1138,7 @@ async function viewMail(id){
   try {
     var m = await api('/api/emails/' + id);
     S.viewMail = m;
-    S.viewRawMode = false;
+    S.viewMode = 'body';
     openMask('mask-view');
     renderMailView();
   } catch (e) {}
@@ -1150,8 +1150,10 @@ function renderMailView(){
   $('view-meta').textContent = '发件人：' + (m.from_name ? m.from_name + ' <' + m.from_addr + '>' : m.from_addr) + '　收件人：' + m.to_addr + '　时间：' + fmtTime(m.received_at);
   var pre = 'width:100%;white-space:pre-wrap;word-break:break-all;font-size:12px;padding:10px;color:#1f2329';
   var body;
-  if (S.viewRawMode) {
+  if (S.viewMode === 'raw') {
     body = '<pre style="' + pre + '">' + esc(m.raw_src || '(无原邮件数据)') + '</pre>';
+  } else if (S.viewMode === 'text') {
+    body = m.body_text ? '<pre style="' + pre + '">' + esc(m.body_text) + '</pre>' : '<pre style="' + pre + '">' + esc('(无纯文本内容)') + '</pre>';
   } else {
     body = m.body_html || (m.body_text ? '<pre style="' + pre + '">' + esc(m.body_text) + '</pre>' : '');
     if (!body) body = '<pre style="' + pre + '">' + esc(m.raw_src || '(正文为空)') + '</pre>';
@@ -1164,7 +1166,8 @@ function renderMailView(){
   f.setAttribute('style', 'width:100%;height:420px;border:1px solid #eef0f3;border-radius:8px;background:#fff');
   old.parentNode.replaceChild(f, old);
   f.srcdoc = body;
-  $('view-raw-toggle').textContent = S.viewRawMode ? '看正文' : '原邮件';
+  $('view-raw-toggle').classList.toggle('active', S.viewMode === 'raw');
+  $('view-text-toggle').classList.toggle('active', S.viewMode === 'text');
 }
 
 async function deleteEmails(ids){
@@ -1807,7 +1810,8 @@ function bind(){
   }
   $('em-purge').addEventListener('click', function(){ openMask('mask-purge'); });
   $('purge-run').addEventListener('click', runPurge);
-  $('view-raw-toggle').addEventListener('click', function(){ S.viewRawMode = !S.viewRawMode; renderMailView(); });
+  $('view-raw-toggle').addEventListener('click', function(){ S.viewMode = S.viewMode === 'raw' ? 'body' : 'raw'; renderMailView(); });
+  $('view-text-toggle').addEventListener('click', function(){ S.viewMode = S.viewMode === 'text' ? 'body' : 'text'; renderMailView(); });
 
   /* 系统设置 */
   $('set-save-account').addEventListener('click', saveAccount);

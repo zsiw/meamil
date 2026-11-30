@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.8f22cddc.css">
+<link rel="stylesheet" href="/assets/admin.4e516d41.css">
 </head>
 <body>
 
@@ -527,7 +527,10 @@
     <iframe id="view-frame" sandbox="" style="width:100%;height:420px;border:1px solid #eef0f3;border-radius:8px;background:#fff"></iframe>
     </div>
     <div class="modal-foot split">
-      <button class="btn btn-ghost" id="view-raw-toggle">原邮件</button>
+      <div style="display:flex;gap:10px">
+        <button class="btn btn-ghost" id="view-raw-toggle">原邮件</button>
+        <button class="btn btn-ghost" id="view-text-toggle">纯文本</button>
+      </div>
       <button class="btn btn-ghost" onclick="closeMask('mask-view')">关闭</button>
     </div>
   </div>
@@ -692,7 +695,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.7f03eea2.js"></script>
+<script src="/assets/admin.17fc06b9.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

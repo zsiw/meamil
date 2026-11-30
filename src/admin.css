@@ -105,6 +105,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 .btn-full:hover { background: linear-gradient(135deg, #5259e8 0%, #646cff 100%); }
 .btn-ghost { background: #fff; border-color: var(--border); color: var(--text-2); }
 .btn-ghost:hover { border-color: var(--primary); color: var(--primary); }
+.btn-ghost.active { background: #e8eaff; border-color: var(--primary); color: var(--primary); font-weight: 500; }
 .btn-danger { background: #fff; border-color: #ffccc7; color: #d03050; }
 .btn-danger:hover { background: #fff1f0; }
 .btn-icon { padding: 0 10px; }
