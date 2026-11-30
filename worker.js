@@ -2167,9 +2167,10 @@ function ruleParseBlockList(v) {
   }
 }
 
-/* 屏蔽清单：删除 开始文本→结尾文本 整段（含标记），多组依次、每组删全部出现；
-   只给开始 → 删到文末；只给结尾 → 从文首删到结尾标记。屏蔽在截断之前执行，
-   避免先截断导致开始/结尾标记对不上 */
+/* 屏蔽清单：删除 开始文本→结尾文本 整段（含标记），多组依次；
+   start+end 都给 → 删全部出现；只给开始 → 删到文末（仅首次）；
+   只给结尾 → 从文首删到结尾标记（仅首次，避免循环把后续正文全删掉）。
+   屏蔽在截断之前执行，避免先截断导致开始/结尾标记对不上 */
 function ruleApplyBlockList(text, blockList) {
   let out = String(text || '');
   for (const pair of blockList || []) {
@@ -2194,6 +2195,7 @@ function ruleApplyBlockList(text, blockList) {
         const j = out.indexOf(end);
         if (j < 0) break;
         out = out.slice(j + end.length);
+        break; // 只删首次出现，避免 start=empty 时循环把后续正文全删掉
       }
     }
   }
