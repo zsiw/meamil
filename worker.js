@@ -2170,12 +2170,15 @@ function ruleParseBlockList(v) {
 /* 屏蔽清单：删除 开始文本→结尾文本 整段（含标记），多组依次；
    start+end 都给 → 删全部出现；只给开始 → 删到文末（仅首次）；
    只给结尾 → 从文首删到结尾标记（仅首次，避免循环把后续正文全删掉）。
-   屏蔽在截断之前执行，避免先截断导致开始/结尾标记对不上 */
+   匹配前对文本与标记统一做空白规整（连续空白→单空格），避免 htmlToText
+   产出的换行/多空格导致 indexOf 精确匹配失败。屏蔽在截断之前执行，
+   避免先截断导致开始/结尾标记对不上 */
 function ruleApplyBlockList(text, blockList) {
-  let out = String(text || '');
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  let out = norm(text);
   for (const pair of blockList || []) {
-    const start = String((pair && pair.start) || '');
-    const end = String((pair && pair.end) || '');
+    const start = norm(pair && pair.start);
+    const end = norm(pair && pair.end);
     if (!start && !end) continue;
     for (;;) {
       if (start) {
