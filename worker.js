@@ -1897,6 +1897,9 @@ function htmlResponse(body, status) {
     '.empty{padding:48px;text-align:center;color:#c9cdd4}' +
     '.frame{width:100%;height:100vh;border:1px solid #e5e6eb;border-radius:10px;background:#fff}' +
     '.pub-list-head{color:#86909c;font-size:13px;margin-bottom:8px}' +
+    'section+section{margin-top:18px}' +
+    '.content-output{font-size:15px;font-weight:500;font-family:"Microsoft YaHei Bold","Microsoft YaHei",sans-serif;word-wrap:break-word;white-space:pre-wrap;margin:0}' +
+    '@media (max-width:670px){.content-output{font-size:17px}}' +
     '</style></head><body>' + body + '</body></html>';
   return new Response(page, {
     status: status || 200,
@@ -1948,6 +1951,11 @@ function toCleanText(mail) {
   if (mail.body_html) return htmlToText(mail.body_html);
   if (mail.body_text) return decodeEntities(String(mail.body_text)).replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return String(mail.raw_src || '(正文为空)').replace(/\r\n/g, '\n').trim();
+}
+
+// 把正文里的裸链接（http/https/mailto）用中文（）包起来（已在（）内的不重复包）
+function wrapLinks(text) {
+  return String(text || '').replace(/(?<!（)\b((?:https?:[/][/]|mailto:)[^\s（）<>]+)(?!）)/gi, '（$1）');
 }
 
 // 纯文本页时间戳：YYYY-MM-DD HH:MM:SS（尊重 mailTime 设置）
@@ -2101,17 +2109,25 @@ async function renderRuleQuery(db, mb) {
     const chars = Math.max(1, Math.min(100000, parseInt(rule.show_chars, 10) || 500));
     const blocks = ruleParseBlockList(rule.block_list);
     let inner = '';
-    for (const mail of shown) {
-      const meta = fmtPubPlainTime(mail.received_at, tz) + (mail.from_addr ? '　' + mail.from_addr : '') + (mail.subject ? '　' + mail.subject : '');
-      inner += '<div style="margin-top:12px"><div class="sub">' + escapeHtml(meta) + '</div>';
-      if (rule.show_mode === 'html') {
+    if (rule.show_mode === 'html') {
+      // HTML 打印显示样式（复刻旧查询码页）：主题 + 发件人/收件人/时间 头，正文原样进 100vh sandbox iframe 整页打印
+      for (const mail of shown) {
         const html = recvRealHtml(mail) || '<pre>' + escapeHtml(mail.body_text || '') + '</pre>';
-        inner += '<iframe class="frame" style="height:60vh" sandbox="" srcdoc="' + escapeHtml(html) + '"></iframe>';
-      } else {
-        const text = ruleTruncateChars(ruleApplyBlockList(toCleanText(mail), blocks), chars);
-        inner += '<pre style="margin-top:6px;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.7">' + escapeHtml(text) + '</pre>';
+        inner +=
+          '<div class="head" style="margin-top:12px"><h1>' + escapeHtml(mail.subject || '(无主题)') + '</h1>' +
+          '<div class="sub">发件人：' + escapeHtml(mail.from_name ? mail.from_name + ' <' + mail.from_addr + '>' : mail.from_addr) +
+          '　收件人：' + escapeHtml(mail.to_addr) + '　时间：' + fmtPubPlainTime(mail.received_at, tz) + '</div></div>' +
+          '<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(html) + '"></iframe>';
       }
-      inner += '</div>';
+    } else {
+      // 纯文本样式（复刻旧查询码页 usms.eu.cc 样式）：每封一行「时间戳 | 正文」，条目间空行分隔
+      const lines = [];
+      for (const mail of shown) {
+        let text = ruleApplyBlockList(toCleanText(mail), blocks);
+        text = wrapLinks(text).replace(/\s+/g, ' ').trim();
+        lines.push(fmtPubPlainTime(mail.received_at, tz) + ' | ' + ruleTruncateChars(text, chars));
+      }
+      inner += '<pre class="content-output">' + escapeHtml(lines.join('\n\n')) + '</pre>';
     }
     sections.push('<section><div class="pub-list-head">' + escapeHtml(rule.name) + '</div>' + inner + '</section>');
   }
