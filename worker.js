@@ -2018,15 +2018,16 @@ function htmlResponse(body, status) {
     '<title>Meamil 邮箱查询</title><style>' +
     '*{box-sizing:border-box;margin:0;padding:0}' +
     'body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2329;font-size:14px}' +
-    '.wrap{max-width:960px;margin:0 auto;padding:24px 16px}' +
+    'html{overflow-y:scroll;scrollbar-gutter:stable}' +
+    '.wrap{max-width:850px;margin:0 auto;padding:12px 16px 24px}' +
     'summary.head{cursor:pointer;list-style:none;position:relative;padding-right:20px}' +
     'summary.head::-webkit-details-marker{display:none}summary.head::marker{content:""}' +
     'summary.head::after{content:"";position:absolute;right:8px;top:50%;width:0;height:0;transform:translateY(-50%);border-left:5px solid transparent;border-right:5px solid transparent;border-top:8px solid #86909c;transition:transform .15s}' +
     '.mail:not([open])>summary.head::after{transform:translateY(-50%) rotate(-90deg)}' +
-    '.mail[open]>summary.head{margin-bottom:16px}.head h1{font-size:18px;word-break:break-all}.sub{color:#86909c;font-size:12px;margin-top:6px}' +
+    '.mail[open]>summary.head{margin-bottom:6px}.head h1{font-size:18px;word-break:break-all}.sub{color:#86909c;font-size:12px;margin-top:6px}' +
     '.empty{padding:48px;text-align:center;color:#c9cdd4}' +
-    '.frame{width:100%;height:100vh;border:1px solid #e5e6eb;border-radius:10px;background:#fff}' +
-    'section+section{margin-top:18px}' +
+    '.frame{width:100%;height:80vh;border:1px solid #e5e6eb;border-radius:10px;background:#fff}' +
+    'section+section{margin-top:12px}' +
     '.content-output{font-size:15px;font-weight:500;font-family:"Microsoft YaHei Bold","Microsoft YaHei",sans-serif;word-wrap:break-word;white-space:pre-wrap;margin:0}' +
     '@media (max-width:670px){.content-output{font-size:17px}}' +
     '</style></head><body>' + body + '</body></html>';
@@ -2104,6 +2105,7 @@ function plainTextResponse(content, status) {
     '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
     '<title>Meamil 邮箱查询</title><style>' +
+    'html{overflow-y:scroll;scrollbar-gutter:stable}' +
     '.content-output{font-size:15px;font-weight:500;font-family:"Microsoft YaHei Bold","Microsoft YaHei",sans-serif;word-wrap:break-word;white-space:pre-wrap;margin:0}' +
     '@media (max-width:670px){.content-output{font-size:17px}}' +
     '</style></head><body><pre class="content-output">' + escapeHtml(content) + '</pre></body></html>';
@@ -2124,7 +2126,7 @@ function plainTextResponse(content, status) {
  *   → 屏蔽清单（仅纯文本：删 开始文本→结尾文本 整段）→ 显示字符数（仅纯文本：最后截断）
  * 所有查询码页都只走这条链（旧查看方式已整体移除）；未绑定规则时提示「暂无关联规则」。
  * 渲染为老版显示样式（不显示规则名）：纯文本 = usms「时间戳 | 正文」纯文本页（body > pre，左上角起排）；
- * HTML = 主题头 + 100vh sandbox iframe 整页打印（全页第 1 封正文默认展开、其余默认折叠，点标题展开/收起）；
+ * HTML = 主题头 + 80vh sandbox iframe 整页打印（全页第 1 封正文默认展开、其余默认折叠，点标题展开/收起）；
  * 纯文本结果整页就是 usms 页，含 HTML 块时才用居中打印页。
  */
 
@@ -2265,7 +2267,7 @@ async function renderRuleQuery(db, mb) {
     const chars = Math.max(1, Math.min(100000, parseInt(rule.show_chars, 10) || 500));
     const blocks = ruleParseBlockList(rule.block_list);
     if (rule.show_mode === 'html') {
-      // HTML 打印显示样式（复刻旧查询码页）：主题 + 发件人/收件人/时间 头，正文原样进 100vh sandbox iframe 整页打印；
+      // HTML 打印显示样式（复刻旧查询码页）：主题 + 发件人/收件人/时间 头，正文原样进 80vh sandbox iframe 整页打印；
       // 全页第 1 封正文默认展开（details open），其余默认折叠，点标题展开/收起
       for (const mail of shown) {
         const html = recvRealHtml(mail) || '<pre>' + escapeHtml(mail.body_text || '') + '</pre>';
@@ -2273,7 +2275,7 @@ async function renderRuleQuery(db, mb) {
         parts.push({
           type: 'html',
           html:
-            '<details class="mail" style="margin-top:12px"' + openAttr + '>' +
+            '<details class="mail"' + openAttr + '>' +
             '<summary class="head"><h1>' + escapeHtml(mail.subject || '(无主题)') + '</h1>' +
             '<div class="sub">发件人：' + escapeHtml(mail.from_name ? mail.from_name + ' <' + mail.from_addr + '>' : mail.from_addr) +
             '　收件人：' + escapeHtml(mail.to_addr) + '　时间：' + fmtPubPlainTime(mail.received_at, tz) + '</div></summary>' +
@@ -2308,7 +2310,7 @@ async function renderRuleQuery(db, mb) {
     // 纯文本结果：整页 = 老 usms 纯文本页（body > pre，左上角起排、无居中容器、无规则名）
     return plainTextResponse(textLines.join('\n\n'));
   }
-  // 含 HTML 打印块：老 HTML 打印页（居中 960 栏）；纯文本块仍以 usms 样式 pre 呈现
+  // 含 HTML 打印块：老 HTML 打印页（居中 850 栏）；纯文本块仍以 usms 样式 pre 呈现
   let inner = '';
   for (const p of parts) {
     if (p.type === 'html') inner += '<section>' + p.html + '</section>';
