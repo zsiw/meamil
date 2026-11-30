@@ -719,24 +719,44 @@ async function setMailboxRules(db, mailboxId, ruleIds) {
   }
 }
 
+/* ---------------- D1 绑定参数上限防护 ----------------
+ * D1 单条查询最多 100 个绑定参数，IN (...) 里的 id 必须分批执行，
+ * 否则一次传超过 100 个就抛 "too many SQL variables"，整个请求直接 500。
+ * 按 90 一批（留余量）；常见小批量仍只发一条查询。
+ * makeSql(n) 按本批个数返回 SQL；onRow 可选，用于 SELECT 收集结果。 */
+const IN_CHUNK = 90;
+const inPh = (n) => Array(n).fill('?').join(',');
+
+async function runInChunks(db, ids, makeSql, onRow) {
+  for (let i = 0; i < ids.length; i += IN_CHUNK) {
+    const part = ids.slice(i, i + IN_CHUNK);
+    const stmt = db.prepare(makeSql(part.length)).bind(...part);
+    if (onRow) {
+      const rows = (await stmt.all()).results || [];
+      for (const row of rows) onRow(row);
+    } else {
+      await stmt.run();
+    }
+  }
+}
+
 /* 给邮箱列表挂上 rules: [{id,name}]（按规则 id 升序，与查询码页执行顺序一致） */
 async function attachMailboxRules(db, items) {
   if (!items.length) return;
-  const ids = items.map((x) => x.id);
-  const rows =
-    (await db
-      .prepare(
-        'SELECT mr.mailbox_id AS mid, r.id AS rid, r.name AS name FROM mailbox_rules mr JOIN rules r ON r.id = mr.rule_id WHERE mr.mailbox_id IN (' +
-          ids.map(() => '?').join(',') +
-          ') ORDER BY r.id ASC'
-      )
-      .bind(...ids)
-      .all()).results || [];
   const map = {};
-  for (const row of rows) {
-    if (!map[row.mid]) map[row.mid] = [];
-    map[row.mid].push({ id: row.rid, name: row.name });
-  }
+  // 同一个 mailbox_id 只会落在一个批次里，故每行的 rules 仍按 r.id 升序
+  await runInChunks(
+    db,
+    items.map((x) => x.id),
+    (n) =>
+      'SELECT mr.mailbox_id AS mid, r.id AS rid, r.name AS name FROM mailbox_rules mr JOIN rules r ON r.id = mr.rule_id WHERE mr.mailbox_id IN (' +
+      inPh(n) +
+      ') ORDER BY r.id ASC',
+    (row) => {
+      if (!map[row.mid]) map[row.mid] = [];
+      map[row.mid].push({ id: row.rid, name: row.name });
+    }
+  );
   for (const it of items) it.rules = map[it.id] || [];
 }
 
@@ -1166,14 +1186,8 @@ async function handleApi(request, env, url) {
       const mb = await db.prepare('SELECT address FROM mailboxes WHERE id = ?').bind(id).first();
       if (mb) await logActivity(db, 'mailbox', '删除邮箱 ' + mb.address);
     }
-    await db
-      .prepare('DELETE FROM mailbox_rules WHERE mailbox_id IN (' + ids.map(() => '?').join(',') + ')')
-      .bind(...ids)
-      .run();
-    await db
-      .prepare('DELETE FROM mailboxes WHERE id IN (' + ids.map(() => '?').join(',') + ')')
-      .bind(...ids)
-      .run();
+    await runInChunks(db, ids, (n) => 'DELETE FROM mailbox_rules WHERE mailbox_id IN (' + inPh(n) + ')');
+    await runInChunks(db, ids, (n) => 'DELETE FROM mailboxes WHERE id IN (' + inPh(n) + ')');
     return json({ ok: true });
   }
 
@@ -1241,14 +1255,8 @@ async function handleApi(request, env, url) {
       const r = await db.prepare('SELECT name FROM rules WHERE id = ?').bind(id).first();
       if (r) await logActivity(db, 'rule', '删除规则 ' + r.name);
     }
-    await db
-      .prepare('DELETE FROM mailbox_rules WHERE rule_id IN (' + ids.map(() => '?').join(',') + ')')
-      .bind(...ids)
-      .run();
-    await db
-      .prepare('DELETE FROM rules WHERE id IN (' + ids.map(() => '?').join(',') + ')')
-      .bind(...ids)
-      .run();
+    await runInChunks(db, ids, (n) => 'DELETE FROM mailbox_rules WHERE rule_id IN (' + inPh(n) + ')');
+    await runInChunks(db, ids, (n) => 'DELETE FROM rules WHERE id IN (' + inPh(n) + ')');
     return json({ ok: true });
   }
 
@@ -1295,10 +1303,7 @@ async function handleApi(request, env, url) {
     const body = await readBody(request);
     const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
     if (!ids.length) return json({ error: '请选择要删除的邮件' }, 400);
-    await db
-      .prepare('DELETE FROM emails WHERE id IN (' + ids.map(() => '?').join(',') + ')')
-      .bind(...ids)
-      .run();
+    await runInChunks(db, ids, (n) => 'DELETE FROM emails WHERE id IN (' + inPh(n) + ')');
     await logActivity(db, 'mail', '批量删除邮件 ' + ids.length + ' 封');
     return json({ ok: true });
   }
@@ -1670,10 +1675,7 @@ async function handleApi(request, env, url) {
       const dom = await db.prepare('SELECT domain FROM domains WHERE id = ?').bind(id).first();
       if (dom) await logActivity(db, 'domain', '删除域名 ' + dom.domain);
     }
-    await db
-      .prepare('DELETE FROM domains WHERE id IN (' + ids.map(() => '?').join(',') + ')')
-      .bind(...ids)
-      .run();
+    await runInChunks(db, ids, (n) => 'DELETE FROM domains WHERE id IN (' + inPh(n) + ')');
     return json({ ok: true });
   }
 
@@ -2792,9 +2794,8 @@ async function recvBatchDelete(ctx) {
   }
   let count = 0;
   if (ids.length) {
-    const ph = ids.map(() => '?').join(',');
-    count = (await db.prepare('SELECT COUNT(*) AS c FROM emails WHERE id IN (' + ph + ')').bind(...ids).first()).c;
-    await db.prepare('DELETE FROM emails WHERE id IN (' + ph + ')').bind(...ids).run();
+    await runInChunks(db, ids, (n) => 'SELECT COUNT(*) AS c FROM emails WHERE id IN (' + inPh(n) + ')', (row) => { count += row.c; });
+    await runInChunks(db, ids, (n) => 'DELETE FROM emails WHERE id IN (' + inPh(n) + ')');
   } else {
     const built = recvBuildConditions(params);
     if (!built.conds.length) {
