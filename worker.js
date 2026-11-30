@@ -1220,8 +1220,11 @@ async function handleApi(request, env, url) {
       'SELECT m.id, m.address, m.query_code, m.status, m.created_at, (SELECT COUNT(*) FROM emails e WHERE e.to_addr = m.address) AS cnt FROM mailboxes m WHERE 1=1';
     const binds = [];
     if (q) {
-      sql += ' AND m.address LIKE ?';
-      binds.push('%' + q + '%');
+      // 搜索范围：邮箱地址、查询码、规则名称（关联规则名），服务端模糊匹配
+      sql +=
+        ' AND (LOWER(m.address) LIKE ? OR LOWER(m.query_code) LIKE ? OR EXISTS (SELECT 1 FROM mailbox_rules mr JOIN rules r ON r.id = mr.rule_id WHERE mr.mailbox_id = m.id AND LOWER(r.name) LIKE ?))';
+      const like = '%' + q + '%';
+      binds.push(like, like, like);
     }
     if (status === '1' || status === '0') {
       sql += ' AND m.status = ?';
