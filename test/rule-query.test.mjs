@@ -226,6 +226,30 @@ async function main() {
   m2 = j(await call(worker, env, '/api/mailboxes?q=rule2', { headers: H(cookie) })).items[0];
   ok(m2.rules.length === 1 && m2.rules[0].name === '等值规则', '删除规则后绑定同步清理');
 
+  // ===== 5.6) 随机生成：勾选的规则绑定到本批每一个邮箱 =====
+  r = await call(worker, env, '/api/mailboxes/random-generate', {
+    method: 'POST',
+    body: { domains: ['example.com'], count: 3, prefixLenMin: 8, prefixLenMax: 8, prefixType: 'digits', domainMode: 'round', codePrefix: '', status: 1, rule_ids: [rid['数量规则']] },
+    headers: H(cookie),
+  });
+  ok(j(r).added === 3, '随机生成 3 个邮箱');
+  const randAll = j(await call(worker, env, '/api/mailboxes', { headers: H(cookie) })).items;
+  const randMbs = randAll.filter((x) => /^\d{8}@example\.com$/.test(x.address));
+  ok(randMbs.length === 3, '随机生成的 3 个邮箱都在列表里');
+  ok(randMbs.every((x) => x.rules.length === 1 && x.rules[0].name === '数量规则'), '随机生成：勾选的规则绑定到每一个邮箱');
+  // 有绑定但没邮件 → 规则执行链给出「暂无匹配内容」
+  const randPage = (await call(worker, env, '/' + randMbs[0].query_code)).body;
+  ok(randPage.includes('暂无匹配内容'), '随机生成的邮箱查询码页走规则执行链');
+  // 不传 rule_ids → 不绑任何规则（回归：不误绑）
+  r = await call(worker, env, '/api/mailboxes/random-generate', {
+    method: 'POST',
+    body: { domains: ['example.com'], count: 1, prefixLenMin: 8, prefixLenMax: 8, prefixType: 'digits', domainMode: 'round', codePrefix: '', status: 1 },
+    headers: H(cookie),
+  });
+  const bare = j(await call(worker, env, '/api/mailboxes', { headers: H(cookie) })).items.filter((x) => /^\d{8}@example\.com$/.test(x.address));
+  ok(bare.length === 4, '随机生成（不传 rule_ids）再生成 1 个');
+  ok(bare.filter((x) => x.rules.length === 0).length === 1, '随机生成：不传 rule_ids 则不绑规则（其余 3 个不受影响）');
+
   // ===== 5.7) 查询码全局唯一 =====
   r = await call(worker, env, '/api/mailboxes', {
     method: 'POST',

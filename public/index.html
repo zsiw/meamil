@@ -471,6 +471,14 @@
     <div class="hint" style="margin:8px 0 12px">默认混合（字母+数字随机），字母为小写 a-z；前字母+数字 / 前数字+字母按对半拆分（如 9 位 → 5+4）</div>
     <input class="field" id="mbr-code-prefix" maxlength="20" placeholder="查询码前缀（可选，默认留空）">
     <div class="hint">留空则生成 20 位大写字母+数字的全局唯一查询码；设置前缀则自动随机补齐后面，但一共 20 位字符。如填 ABC → ABCXXXXXXXXXXXXXXXX</div>
+    <div id="mbr-rules-wrap">
+      <div class="mbr-dom-head" style="margin-top:14px">
+        <span>关联规则（可多选，查询页按规则执行链展示）</span>
+        <span class="hint" style="margin:0"><a class="link-btn" id="mbr-rules-all">全选</a> · <a class="link-btn" id="mbr-rules-none">清空</a></span>
+      </div>
+      <div class="mbr-dom-list" id="mbr-rules-list"></div>
+    </div>
+    <div class="hint" style="margin-top:6px">勾选的规则会绑定到本批生成的每一个邮箱（之后可在列表「编辑」里逐个调整）</div>
     <div class="radio-line" style="margin:8px 0">
       <label><input type="checkbox" id="mbr-status" checked> 启用状态</label>
     </div>
@@ -684,7 +692,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.cc4994f0.js"></script>
+<script src="/assets/admin.7f03eea2.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

@@ -807,6 +807,7 @@ async function addMailboxesBatch(db, body) {
    - prefixType 前缀字符类型：mixed 混合字母数字（默认）/ letters 纯字母 /
      digits 纯数字 / letters-digits 前字母+数字 / digits-letters 前数字+字母
    - count    生成数量（1-500）
+   - rule_ids 关联规则 id 数组（可选，多选）；勾选的规则绑定到本批生成的每一个邮箱
    - codePrefix 查询码前缀（可选，字母/数字/_/-，最长 20 位）；
      留空生成 20 位大写字母+数字唯一码，设置后随机补齐到 20 位 */
 async function generateRandomMailboxes(db, body) {
@@ -842,6 +843,7 @@ async function generateRandomMailboxes(db, body) {
   const results = [];
   const seenAddr = new Set();
   const seenCode = new Set();
+  const ruleIds = normalizeRuleIds(body.rule_ids);
   let added = 0;
   let skipped = 0;
   for (let i = 0; i < count; i++) {
@@ -879,13 +881,17 @@ async function generateRandomMailboxes(db, body) {
       .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
       .bind(address, status, nowISO(), code)
       .run();
+    if (ruleIds) {
+      const row = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
+      if (row) await setMailboxRules(db, row.id, ruleIds);
+    }
     added++;
     results.push({ address, ok: true, code });
   }
   await logActivity(
     db,
     'mailbox',
-    '随机生成邮箱 ' + added + ' 个' + (codePrefix ? '（查询码前缀 ' + codePrefix + '）' : '')
+    '随机生成邮箱 ' + added + ' 个' + (codePrefix ? '（查询码前缀 ' + codePrefix + '）' : '') + (ruleIds ? '，每个绑定 ' + ruleIds.length + ' 条规则' : '')
   );
   return json({ ok: true, added, skipped, total: count, results });
 }
