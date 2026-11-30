@@ -868,14 +868,29 @@ function parseRuleLines(text, sep){
     while (sep && trimmed.length >= sep.length && trimmed.slice(-sep.length) === sep) trimmed = trimmed.slice(0, -sep.length);
     if (!trimmed.trim()) continue;
     var p = trimmed.split(sep);
-    items.push({
+    var it = {
       name: (p[0] || '').trim(),
       sender: ruEmpty(p[1]),
       recipient: ruEmpty(p[2]),
       body: ruEmpty(p[3]),
       match_type: (p[4] || '').trim() || 'equal', // 留空默认等值
       line: lines[i]
-    });
+    };
+    // 可选续列（与导出格式一致，缺省用弹窗/服务端默认值）：
+    // 启用状态 / 搜索范围 / 显示数量 / 显示方式 / 屏蔽清单 / 显示字符数
+    var st = ruEmpty(p[5]);
+    if (st) it.status = (st === '0' || st === '停用' || st === '禁用') ? 0 : 1;
+    var ss = ruEmpty(p[6]);
+    if (ss && isFinite(parseInt(ss, 10))) it.search_scope = parseInt(ss, 10);
+    var sc = ruEmpty(p[7]);
+    if (sc && isFinite(parseInt(sc, 10))) it.show_count = parseInt(sc, 10);
+    var sm = ruEmpty(p[8]);
+    if (sm) it.show_mode = sm.toLowerCase() === 'html' ? 'html' : 'text';
+    var bl = ruEmpty(p[9]);
+    if (bl) it.block_list = bl; // JSON：[{start,end}]，无则 -
+    var shc = ruEmpty(p[10]);
+    if (shc && isFinite(parseInt(shc, 10))) it.show_chars = parseInt(shc, 10);
+    items.push(it);
   }
   return items;
 }
@@ -887,12 +902,13 @@ function updateRuBatchHint(){
   var sep = ruSepChar();
   var s = sep === '\t' ? '⇥' : (sep || '<分隔符>');
   ta.placeholder = '每行一条规则，字段用「' + s + '」分隔：\n' +
-    '规则名称' + s + '发件人' + s + '收件人' + s + '正文' + s + '匹配方式\n' +
-    '匹配方式填：包含 或 等值（留空默认等值；等值=条件全部满足，包含=任一满足）\n' +
+    '规则名称' + s + '发件人' + s + '收件人' + s + '正文' + s + '匹配方式' + s + '启用状态' + s + '搜索范围' + s + '显示数量' + s + '显示方式' + s + '屏蔽清单' + s + '显示字符数\n' +
+    '前 5 列必填（匹配方式留空默认等值；等值=条件全部满足，包含=任一满足）；后 6 列可选，缺省用弹窗默认值，旧 5 列格式照常兼容\n' +
+    '启用状态填：启用/停用；显示方式填：纯文本/HTML；屏蔽清单为 JSON，如 [{"start":"a","end":"b"}]，无则 -\n' +
     '发件人/收件人/正文为空：写 - 或直接留空\n' +
     '正文多关键词用 | 分隔\n' +
     '示例：\n' +
-    '注册确认' + s + 'noreply@example.com' + s + '-' + s + '激活|验证' + s + '等值';
+    '注册确认' + s + 'noreply@example.com' + s + '-' + s + '激活|验证' + s + '等值' + s + '启用' + s + '5' + s + '1' + s + '纯文本' + s + '-' + s + '500';
 }
 
 async function saveBatchRules(text, resultEl){
@@ -902,7 +918,7 @@ async function saveBatchRules(text, resultEl){
   var items = parseRuleLines(text, sep);
   if (!items.length) { toast('请先输入或导入要添加的规则'); return; }
   var status = $('ru-status').checked ? 1 : 0;
-  for (var k = 0; k < items.length; k++) items[k].status = status;
+  for (var k = 0; k < items.length; k++) if (items[k].status === undefined) items[k].status = status; // 行内已带启用状态则以行为准
   $('ru-modal-save').disabled = true;
   try {
     var r = await api('/api/rules', { method: 'POST', body: { items: items } });
@@ -1002,7 +1018,25 @@ function doExportRules(){
   var lines = [];
   for (var i = 0; i < list.length; i++) {
     var it = list[i];
-    lines.push([it.name, ruleVal(it.sender), ruleVal(it.recipient), ruleVal(it.body), it.match_type === 'equal' ? '等值' : '包含'].join(sep));
+    var blk = '';
+    try {
+      blk = it.block_list ? (typeof it.block_list === 'string' ? it.block_list : JSON.stringify(it.block_list)) : '';
+    } catch (e) { blk = ''; }
+    if (blk === '[]') blk = '';
+    // 全量导出（11 列）：规则名称/发件人/收件人/正文/匹配方式/启用状态/搜索范围/显示数量/显示方式/屏蔽清单/显示字符数
+    lines.push([
+      it.name,
+      ruleVal(it.sender),
+      ruleVal(it.recipient),
+      ruleVal(it.body),
+      it.match_type === 'equal' ? '等值' : '包含',
+      it.status ? '启用' : '停用',
+      String(it.search_scope != null ? it.search_scope : 5),
+      String(it.show_count != null ? it.show_count : 1),
+      it.show_mode === 'html' ? 'HTML' : '纯文本',
+      ruleVal(blk),
+      String(it.show_chars != null ? it.show_chars : 500)
+    ].join(sep));
   }
   var t = new Date();
   var pad = function(n){ return (n < 10 ? '0' : '') + n; };

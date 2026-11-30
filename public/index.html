@@ -646,7 +646,7 @@
         </div>
         <input class="field" id="ru-sep-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
         <textarea class="ta" id="ru-batch-text" rows="8" placeholder="每行一条规则，字段用所选分隔符分隔：&#10;规则名称<分隔符>发件人<分隔符>收件人<分隔符>正文<分隔符>匹配方式&#10;匹配方式填：包含 或 等值（留空默认等值；等值=条件全部满足，包含=任一满足）&#10;正文多关键词用 | 分隔&#10;示例（Tab 分隔）：&#10;注册确认⇥noreply@example.com⇥-⇥激活|验证⇥等值"></textarea>
-        <div class="hint">格式：规则名称分隔符发件人分隔符收件人分隔符正文分隔符匹配方式（按所选分隔符分隔）。<b>发件人/收件人/正文为空：写 - 或直接留空都可以</b>（导出时空值也是 -），但至少填一项；匹配方式留空默认等值（<b>等值=条件全部满足，包含=任一满足</b>，条件内均为关键字包含匹配）。</div>
+        <div class="hint">格式：规则名称分隔符发件人分隔符收件人分隔符正文分隔符匹配方式（按所选分隔符分隔），可选续列：启用状态 / 搜索范围 / 显示数量 / 显示方式 / 屏蔽清单 / 显示字符数（与导出格式一致，缺省用弹窗默认值，旧 5 列照常兼容）。<b>发件人/收件人/正文为空：写 - 或直接留空都可以</b>（导出时空值也是 -），但至少填一项；匹配方式留空默认等值（<b>等值=条件全部满足，包含=任一满足</b>，条件内均为关键字包含匹配）。</div>
         <div style="display:flex;gap:10px;align-items:center;margin:10px 0">
           <button class="btn btn-ghost" id="ru-batch-file-btn" type="button">📄 导入文件</button>
           <input type="file" id="ru-batch-file" accept=".txt,.csv" style="display:none">
@@ -677,7 +677,7 @@
         <label><input type="radio" name="rexp-sep" value="custom"> 自定义</label>
       </div>
       <input class="field" id="rexp-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
-      <div class="hint">导出文本每行一条规则：规则名称分隔符发件人分隔符收件人分隔符正文分隔符匹配方式。空字段导出为 <b>-</b>（与批量导入的空值写法一致，导入时 - 和留空都算空）。正文内部多关键词用 | 分隔，<b>建议分隔符不要选 |</b>。</div>
+      <div class="hint">导出文本每行一条规则（共 11 列）：规则名称、发件人、收件人、正文、匹配方式、启用状态、搜索范围、显示数量、显示方式、屏蔽清单、显示字符数（按所选分隔符分隔）。空字段导出为 <b>-</b>（与批量导入的空值写法一致，导入时 - 和留空都算空）。屏蔽清单为 JSON，如 <b>[{"start":"a","end":"b"}]</b>。导出文件可原样回导（旧 5 列格式也兼容）。正文内部多关键词用 | 分隔，<b>建议分隔符不要选 |</b>。</div>
       <div class="hint" id="rexp-count"></div>
     </div>
     <div class="modal-foot">
@@ -689,7 +689,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.3439614a.js"></script>
+<script src="/assets/admin.14026c31.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){
