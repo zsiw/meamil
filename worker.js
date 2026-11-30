@@ -2135,7 +2135,7 @@ function ruleFieldHit(value, keyword) {
    等值（equal）：发件人/收件人/正文 填了的条件全部命中才通过（“要一致才通过”）
    包含（contains）：填了的条件任一命中即通过（“只要一个是对的就通过”）
    每个条件都是关键字包含匹配（发件人/收件人 = 邮箱地址关键字）；正文多关键词 | 为或 */
-function ruleMatchMail(rule, mail) {
+function ruleMatchMail(rule, mail, cleanOf) {
   const hits = [];
   if (rule.sender) hits.push(ruleFieldHit(mail.from_addr, rule.sender));
   if (rule.recipient) hits.push(ruleFieldHit(mail.to_addr, rule.recipient));
@@ -2144,7 +2144,7 @@ function ruleMatchMail(rule, mail) {
     .map((s) => s.trim())
     .filter(Boolean);
   if (kws.length) {
-    const text = toCleanText(mail).toLowerCase();
+    const text = cleanOf ? cleanOf(mail).lower : toCleanText(mail).toLowerCase();
     let hit = false;
     for (const kw of kws) {
       if (text.indexOf(kw.toLowerCase()) >= 0) {
@@ -2229,13 +2229,25 @@ async function renderRuleQuery(db, mb) {
       )
       .bind(mb.address, maxScope)
       .all()).results || [];
+  // 按邮件缓存清洗结果：同一封在多条「正文」规则匹配 + 渲染里只清洗一次（htmlToText 约 12 次正则较贵），
+  // 同时缓存小写正文供匹配复用。Map 随本次渲染回收，toCleanText 全局语义不变。
+  const cleanCache = new Map();
+  const cleanOf = (m) => {
+    let e = cleanCache.get(m);
+    if (!e) {
+      const clean = toCleanText(m);
+      e = { clean, lower: clean.toLowerCase() };
+      cleanCache.set(m, e);
+    }
+    return e;
+  };
   for (const rule of rules) {
     // ① 启用状态：status != 1 的规则不进链（SQL 已过滤）② 搜索范围：最近 X 封收件
     const scope = Math.max(1, Math.min(1000, parseInt(rule.search_scope, 10) || 5));
     // 前缀切片 == 逐条 LIMIT scope（排序确定且一致），省掉每条规则一次 DB 往返
     const rows = allRows.slice(0, scope);
     // ③ 匹配判定 → ④ 显示数量（命中里取最新 Y 封，新→旧）
-    const matched = rows.filter((r) => ruleMatchMail(rule, r));
+    const matched = rows.filter((r) => ruleMatchMail(rule, r, cleanOf));
     const count = Math.max(1, Math.min(1000, parseInt(rule.show_count, 10) || 1));
     const shown = matched.slice(0, count);
     if (!shown.length) continue;
@@ -2259,7 +2271,7 @@ async function renderRuleQuery(db, mb) {
       // 纯文本样式（复刻旧查询码页 usms.eu.cc 样式）：每封一行「时间戳 | 正文」，条目间空行分隔
       const lines = [];
       for (const mail of shown) {
-        let text = ruleApplyBlockList(toCleanText(mail), blocks);
+        let text = ruleApplyBlockList(cleanOf(mail).clean, blocks);
         text = wrapLinks(text).replace(/\s+/g, ' ').trim();
         lines.push(fmtPubPlainTime(mail.received_at, tz) + ' | ' + ruleTruncateChars(text, chars));
       }
