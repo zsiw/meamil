@@ -68,6 +68,17 @@ a { color: var(--primary); text-decoration: none; }
 }
 select.sel, select.form-input { width: auto; padding: 0 10px; }
 .search { max-width: 280px; }
+/* ===== 搜索框右侧 ✕ 一键清空（class="inp search" 自动生效） ===== */
+.search-wrap { position: relative; display: block; width: 280px; max-width: 100%; }
+.search-wrap > .inp.search { width: 100%; max-width: none; padding-right: 30px; }
+.search-clear {
+  position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+  width: 22px; height: 22px; padding: 0; border: none; border-radius: 6px;
+  background: none; color: var(--text-3); cursor: pointer; font-size: 16px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.search-clear:hover { color: var(--text-1); background: rgba(0, 0, 0, .05); }
+.search-clear:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .field + .field, .field + .ta, .ta + .field, .inp + .inp, .field + .hint { margin-top: 12px; }
 .form-row { display: flex; gap: 12px; }
 .form-row > * { flex: 1; }

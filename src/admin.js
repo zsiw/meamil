@@ -118,6 +118,40 @@ function enhanceSecretFields(){
   }
 }
 
+/* 给所有搜索框右侧加 ✕ 一键清空；新加搜索框写 class="inp search" 即可自动生效 */
+function enhanceSearchClear(){
+  var list = document.querySelectorAll('input.inp.search');
+  for (var i = 0; i < list.length; i++) {
+    (function (inp) {
+      if (inp.getAttribute('data-clear-ready')) return;
+      inp.setAttribute('data-clear-ready', '1');
+      var wrap = document.createElement('span');
+      wrap.className = 'search-wrap';
+      inp.parentNode.insertBefore(wrap, inp);
+      wrap.appendChild(inp);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'search-clear';
+      btn.title = '清空';
+      btn.setAttribute('aria-label', '清空');
+      btn.innerHTML = '×';
+      wrap.appendChild(btn);
+      function sync(){ btn.style.display = inp.value ? '' : 'none'; }
+      function clearNow(){
+        inp.value = '';
+        sync();
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      btn.addEventListener('click', function(){ clearNow(); inp.focus(); });
+      inp.addEventListener('input', sync);
+      inp.addEventListener('keydown', function(e){
+        if (e.key === 'Escape' && inp.value) clearNow();
+      });
+      sync();
+    })(list[i]);
+  }
+}
+
 async function api(path, opts){
   opts = opts || {};
   var res = await fetch(path, {
@@ -1849,6 +1883,7 @@ function bind(){
 /* ---------- 启动 ---------- */
 async function init(){
   enhanceSecretFields();
+  enhanceSearchClear();
   bind();
   try {
     var me = await api('/api/me');
