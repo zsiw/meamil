@@ -710,12 +710,81 @@ function normalizeRuleIds(v) {
 }
 
 /* 覆盖式写入绑定（只留真实存在的规则） */
+/* 批量生成唯一查询码（语义同 genQueryCode：内存避重 + 对库查重，单码最多 30 次尝试；
+   固定前缀（≥20 位）同旧语义——同一固定码只有第一个能拿到，其余返回 null）。
+   seen：批次内已用码；deny：额外避让（如本批自定义查询码）。返回与 prefixes 等长的 code|null 数组。
+   对库查重每 90 个一查，命中重号的（极少）重新生成后复验，最多 5 轮。 */
+async function genCodesBatch(db, prefixes, seen, deny) {
+  const taken = new Set();
+  const dbTaken = new Set();
+  const codes = new Array(prefixes.length).fill(null);
+  const genOne = function (pre) {
+    const p = String(pre || '').trim().slice(0, QUERY_CODE_LEN);
+    const fixed = p.length >= QUERY_CODE_LEN;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const cand = fixed ? p : p + randCode(QUERY_CODE_LEN - p.length);
+      if ((seen && seen.has(cand)) || taken.has(cand) || (deny && deny.has(cand)) || dbTaken.has(cand)) {
+        if (fixed) return null;
+        continue;
+      }
+      return cand;
+    }
+    return null;
+  };
+  for (let i = 0; i < prefixes.length; i++) {
+    const c = genOne(prefixes[i]);
+    codes[i] = c;
+    if (c) taken.add(c);
+  }
+  for (let round = 0; round < 5; round++) {
+    const vals = codes.filter(Boolean);
+    if (!vals.length) break;
+    const dup = new Set();
+    await runInChunks(db, vals, (n) => 'SELECT query_code FROM mailboxes WHERE query_code IN (' + inPh(n) + ')', (row) => dup.add(row.query_code));
+    if (!dup.size) break;
+    for (const d of dup) dbTaken.add(d);
+    for (let i = 0; i < codes.length; i++) {
+      if (codes[i] && dup.has(codes[i])) {
+        taken.delete(codes[i]);
+        const c = genOne(prefixes[i]);
+        codes[i] = c;
+        if (c) taken.add(c);
+      }
+    }
+  }
+  return codes;
+}
+
+/* 批量绑定规则到多个新邮箱：规则 id 一次性校验 + 批量取回邮箱 id + db.batch 写入
+   （原来是每个邮箱回查 id + 每条规则 2 次查询的 N+1） */
+async function bindRulesBulk(db, addrs, ruleIds) {
+  if (!ruleIds || !ruleIds.length || !addrs.length) return;
+  const valid = new Set();
+  await runInChunks(db, ruleIds, (n) => 'SELECT id FROM rules WHERE id IN (' + inPh(n) + ')', (row) => valid.add(row.id));
+  const use = ruleIds.filter((rid) => valid.has(rid));
+  if (!use.length) return;
+  const idMap = new Map();
+  await runInChunks(db, addrs, (n) => 'SELECT id, address FROM mailboxes WHERE address IN (' + inPh(n) + ')', (row) => idMap.set(row.address, row.id));
+  const pairs = [];
+  for (const a of addrs) {
+    const id = idMap.get(a);
+    if (!id) continue;
+    for (const rid of use) pairs.push([id, rid]);
+  }
+  if (pairs.length) {
+    await db.batch(pairs.map(([mid, rid]) => db.prepare('INSERT OR IGNORE INTO mailbox_rules (mailbox_id, rule_id) VALUES (?, ?)').bind(mid, rid)));
+  }
+}
+
+/* 邮箱 ↔ 规则绑定（覆盖式）：规则 id 一次性校验 + 批量写入 */
 async function setMailboxRules(db, mailboxId, ruleIds) {
   await db.prepare('DELETE FROM mailbox_rules WHERE mailbox_id = ?').bind(mailboxId).run();
-  for (const rid of ruleIds) {
-    const ex = await db.prepare('SELECT id FROM rules WHERE id = ?').bind(rid).first();
-    if (!ex) continue;
-    await db.prepare('INSERT OR IGNORE INTO mailbox_rules (mailbox_id, rule_id) VALUES (?, ?)').bind(mailboxId, rid).run();
+  if (!ruleIds || !ruleIds.length) return;
+  const valid = new Set();
+  await runInChunks(db, ruleIds, (n) => 'SELECT id FROM rules WHERE id IN (' + inPh(n) + ')', (row) => valid.add(row.id));
+  const rows = ruleIds.filter((rid) => valid.has(rid));
+  if (rows.length) {
+    await db.batch(rows.map((rid) => db.prepare('INSERT OR IGNORE INTO mailbox_rules (mailbox_id, rule_id) VALUES (?, ?)').bind(mailboxId, rid)));
   }
 }
 
@@ -760,31 +829,54 @@ async function attachMailboxRules(db, items) {
   for (const it of items) it.rules = map[it.id] || [];
 }
 
-/* 批量添加邮箱：items = [{address, query_code?, line?}]，逐条校验域名/重复/查询码 */
+/* 批量添加邮箱：items = [{address, query_code?, line?}]，逐条校验域名/重复/查询码。
+   性能：域名/地址占用/自定义码占用一次性预取、查询码批量生成对库查重、写入走 db.batch，
+   任意批量大小都只有常数次 D1 往返（原来每行 4-12 次串行查询，百行就要十几秒）。 */
 async function addMailboxesBatch(db, body) {
   const items = Array.isArray(body.items) ? body.items.slice(0, 500) : [];
   if (!items.length) return json({ error: '没有可添加的邮箱' }, 400);
-  const results = [];
+  const slots = []; // 按输入顺序占位：out=失败/跳过明细；否则待写入（code 回填后成 ok 明细）
   const seenAddr = new Set();
   const seenCode = new Set();
   let added = 0;
   let skipped = 0;
   const batchRuleIds = normalizeRuleIds(body.rule_ids);
+
+  // 预取：域名存在性 / 地址占用 / 自定义查询码占用（每 90 个一查，替代逐行查询）
+  const domNeed = new Set();
+  const addrNeed = new Set();
+  const customCodes = new Set();
+  for (const it of items) {
+    const address = String(it.address || '').toLowerCase().trim();
+    if (/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(address)) {
+      addrNeed.add(address);
+      domNeed.add(address.split('@')[1]);
+    }
+    const wantCode = String(it.query_code || '').trim();
+    if (wantCode && /^[A-Za-z0-9_-]{4,32}$/.test(wantCode) && !RESERVED_CODES.has(wantCode.toLowerCase())) customCodes.add(wantCode);
+  }
+  const domOk = new Set();
+  await runInChunks(db, [...domNeed], (n) => 'SELECT domain FROM domains WHERE domain IN (' + inPh(n) + ')', (row) => domOk.add(row.domain));
+  const addrExists = new Set();
+  await runInChunks(db, [...addrNeed], (n) => 'SELECT address FROM mailboxes WHERE address IN (' + inPh(n) + ')', (row) => addrExists.add(row.address));
+  const codeTaken = new Set();
+  await runInChunks(db, [...customCodes], (n) => 'SELECT query_code FROM mailboxes WHERE query_code IN (' + inPh(n) + ')', (row) => codeTaken.add(row.query_code));
+
+  // 逐行判定（与旧实现逐条语义、错误文案完全一致），需要自动配码的行先占位
+  const genIdx = [];
   for (const it of items) {
     const line = String(it.line || it.address || '');
     const address = String(it.address || '').toLowerCase().trim();
     const wantCode = String(it.query_code || '').trim();
-    const fail = (error) => results.push({ line, address, ok: false, error });
+    const fail = (error) => slots.push({ line, address, out: { line, address, ok: false, error } });
     if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(address)) { fail('邮箱地址格式不正确'); continue; }
     const domain = address.split('@')[1];
-    const dom = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(domain).first();
-    if (!dom) { fail('域名 ' + domain + ' 尚未添加，请先在「域名管理」中添加'); continue; }
+    if (!domOk.has(domain)) { fail('域名 ' + domain + ' 尚未添加，请先在「域名管理」中添加'); continue; }
     if (seenAddr.has(address)) { fail('与本批次前面的行重复'); continue; }
     seenAddr.add(address);
-    const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
-    if (exists) {
+    if (addrExists.has(address)) {
       skipped++;
-      results.push({ line, address, ok: false, skipped: true, error: '邮箱已存在，跳过' });
+      slots.push({ line, address, out: { line, address, ok: false, skipped: true, error: '邮箱已存在，跳过' } });
       continue;
     }
     // 自定义查询码（可选）：不填自动生成 20 位唯一码
@@ -793,26 +885,38 @@ async function addMailboxesBatch(db, body) {
       if (!/^[A-Za-z0-9_-]{4,32}$/.test(wantCode)) { fail('查询码只能是字母/数字/_/-，4-32 位'); continue; }
       if (RESERVED_CODES.has(wantCode.toLowerCase())) { fail('查询码与系统保留路径冲突，请换一个'); continue; }
       if (seenCode.has(wantCode)) { fail('查询码与本批次前面的行重复'); continue; }
-      if (await codeConflict(db, wantCode, 0)) { fail('查询码已被占用'); continue; }
+      if (codeTaken.has(wantCode)) { fail('查询码已被占用'); continue; }
       code = wantCode;
     }
     seenCode.add(wantCode || '');
-    if (!code) {
-      code = await genQueryCode(db, '', seenCode);
-      if (!code) { fail('查询码生成失败，请重试'); continue; }
-    }
+    if (!code) genIdx.push(slots.length);
     seenCode.add(code);
-    await db
-      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
-      .bind(address, body.status === 0 ? 0 : 1, nowISO(), code)
-      .run();
-    if (batchRuleIds) {
-      const row = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
-      if (row) await setMailboxRules(db, row.id, batchRuleIds);
-    }
-    added++;
-    results.push({ line, address, ok: true, code });
+    slots.push({ line, address, code: code || null });
   }
+
+  // 自动码：批量生成并对库查重（避让本批全部自定义码，不出重码）
+  if (genIdx.length) {
+    const codes = await genCodesBatch(db, genIdx.map(() => ''), seenCode, customCodes);
+    for (let k = 0; k < genIdx.length; k++) {
+      const slot = slots[genIdx[k]];
+      if (!codes[k]) {
+        slot.out = { line: slot.line, address: slot.address, ok: false, error: '查询码生成失败，请重试' };
+      } else {
+        slot.code = codes[k];
+        seenCode.add(codes[k]);
+      }
+    }
+  }
+
+  // 写入：INSERT 走 db.batch（1 次往返）；规则绑定批量校验 + 批量写入
+  const pending = slots.filter((s) => !s.out && s.code);
+  if (pending.length) {
+    const status = body.status === 0 ? 0 : 1;
+    await db.batch(pending.map((s) => db.prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)').bind(s.address, status, nowISO(), s.code)));
+    if (batchRuleIds) await bindRulesBulk(db, pending.map((s) => s.address), batchRuleIds);
+    added = pending.length;
+  }
+  const results = slots.map((s) => s.out || { line: s.line, address: s.address, ok: true, code: s.code });
   await logActivity(db, 'mailbox', '批量添加邮箱 ' + added + ' 个');
   return json({ ok: true, added, skipped, total: items.length, results });
 }
@@ -852,12 +956,10 @@ async function generateRandomMailboxes(db, body) {
     return json({ error: '查询码前缀只能是字母/数字/_/-，最长 20 位' }, 400);
   }
   const status = body.status === 0 ? 0 : 1;
-  // 域名校验：必须已在「域名管理」中添加
-  const domList = [];
-  for (const d of domains) {
-    const row = await db.prepare('SELECT id FROM domains WHERE domain = ?').bind(d).first();
-    if (row) domList.push(d);
-  }
+  // 域名校验：必须已在「域名管理」中添加（一次性预取）
+  const domOk = new Set();
+  await runInChunks(db, domains, (n) => 'SELECT domain FROM domains WHERE domain IN (' + inPh(n) + ')', (row) => domOk.add(row.domain));
+  const domList = domains.filter((d) => domOk.has(d));
   if (!domList.length) return json({ error: '所选域名均未添加，请先在「域名管理」中添加' }, 400);
 
   const results = [];
@@ -866,47 +968,71 @@ async function generateRandomMailboxes(db, body) {
   const ruleIds = normalizeRuleIds(body.rule_ids);
   let added = 0;
   let skipped = 0;
-  for (let i = 0; i < count; i++) {
+
+  // 地址批量生成：内存避重 + 一次性对库查重；撞库的（极少）重新生成复验，最多 30 轮
+  const addresses = new Array(count).fill(null);
+  const dbKnown = new Set();
+  const genAddrOne = (i) => {
     const domain = domainMode === 'random' ? domList[randInt(0, domList.length - 1)] : domList[i % domList.length]; // 均匀轮流 / 随机分配
-    // 随机邮箱前缀（位数在范围内随机、字符按类型生成），与已有地址重号则重试
-    let address = '';
-    let okAddr = false;
     for (let a = 0; a < 30; a++) {
-      address = randLocalPart(prefixType, randInt(lenMin, lenMax)) + '@' + domain;
-      if (seenAddr.has(address)) continue;
-      const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
-      if (!exists) { okAddr = true; break; }
+      const cand = randLocalPart(prefixType, randInt(lenMin, lenMax)) + '@' + domain;
+      if (seenAddr.has(cand) || dbKnown.has(cand)) continue;
+      return cand;
     }
-    if (!okAddr) {
+    return null;
+  };
+  for (let i = 0; i < count; i++) {
+    const cand = genAddrOne(i);
+    addresses[i] = cand;
+    if (cand) seenAddr.add(cand);
+  }
+  for (let round = 0; round < 30; round++) {
+    const vals = addresses.filter(Boolean);
+    if (!vals.length) break;
+    const dup = new Set();
+    await runInChunks(db, vals, (n) => 'SELECT address FROM mailboxes WHERE address IN (' + inPh(n) + ')', (row) => dup.add(row.address));
+    if (!dup.size) break;
+    for (const d of dup) dbKnown.add(d);
+    for (let i = 0; i < count; i++) {
+      if (addresses[i] && dup.has(addresses[i])) {
+        seenAddr.delete(addresses[i]);
+        const cand = genAddrOne(i);
+        addresses[i] = cand;
+        if (cand) seenAddr.add(cand);
+      }
+    }
+  }
+
+  // 查询码：带前缀则前缀保留、随机段补齐到 20 位；不填生成 20 位唯一码（批量生成对库查重）
+  const codes = await genCodesBatch(db, new Array(count).fill(codePrefix), seenCode);
+
+  const pending = [];
+  for (let i = 0; i < count; i++) {
+    const address = addresses[i];
+    if (!address) {
       skipped++;
-      results.push({ address, ok: false, skipped: true, error: '随机地址重号，跳过（可增大邮箱前缀位数）' });
+      results.push({ address: '', ok: false, skipped: true, error: '随机地址重号，跳过（可增大邮箱前缀位数）' });
       continue;
     }
-    seenAddr.add(address);
-    // 查询码：带前缀则前缀保留、随机段补齐到 20 位；不填生成 20 位唯一码
-    const mkErr = () => ({
-      address,
-      ok: false,
-      skipped: true,
-      error: codePrefix.length >= QUERY_CODE_LEN ? '查询码 ' + codePrefix + ' 已被占用' : '查询码生成失败',
-    });
-    const code = await genQueryCode(db, codePrefix, seenCode);
+    const code = codes[i];
     if (!code) {
       skipped++;
-      results.push(mkErr());
+      results.push({
+        address,
+        ok: false,
+        skipped: true,
+        error: codePrefix.length >= QUERY_CODE_LEN ? '查询码 ' + codePrefix + ' 已被占用' : '查询码生成失败',
+      });
       continue;
     }
     seenCode.add(code);
-    await db
-      .prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
-      .bind(address, status, nowISO(), code)
-      .run();
-    if (ruleIds) {
-      const row = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
-      if (row) await setMailboxRules(db, row.id, ruleIds);
-    }
-    added++;
+    pending.push({ address, code });
     results.push({ address, ok: true, code });
+    added++;
+  }
+  if (pending.length) {
+    await db.batch(pending.map((p) => db.prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)').bind(p.address, status, nowISO(), p.code)));
+    if (ruleIds) await bindRulesBulk(db, pending.map((p) => p.address), ruleIds);
   }
   await logActivity(
     db,
@@ -2689,7 +2815,23 @@ async function recvAddUser(ctx) {
   const body = await readBody(ctx.request);
   const list = Array.isArray(body.list) ? body.list : [];
   const db = ctx.env.db;
-  let created = 0;
+  // 域名状态 / 地址占用一次性预取；报错顺序仍按列表顺序 fail-fast（与旧实现逐条语义一致）
+  const domNeed = new Set();
+  const addrNeed = new Set();
+  for (const item of list) {
+    const address = String(item && item.email ? item.email : '').toLowerCase().trim();
+    if (/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(address)) {
+      domNeed.add(address.split('@')[1]);
+      addrNeed.add(address);
+    }
+  }
+  const domStatus = new Map();
+  await runInChunks(db, [...domNeed], (n) => 'SELECT domain, status FROM domains WHERE domain IN (' + inPh(n) + ')', (row) => domStatus.set(row.domain, row.status));
+  const addrExists = new Set();
+  await runInChunks(db, [...addrNeed], (n) => 'SELECT address FROM mailboxes WHERE address IN (' + inPh(n) + ')', (row) => addrExists.add(row.address));
+
+  const seen = new Set();
+  const pending = [];
   for (const item of list) {
     const address = String(item && item.email ? item.email : '')
       .toLowerCase()
@@ -2698,18 +2840,22 @@ async function recvAddUser(ctx) {
       return recvFail(400, '邮箱地址格式不正确：' + address.slice(0, 64));
     }
     const domain = address.split('@')[1];
-    const dom = await db.prepare('SELECT id, status FROM domains WHERE domain = ?').bind(domain).first();
-    if (!dom || dom.status !== 1) return recvFail(400, '域名 ' + domain + ' 尚未添加或未启用');
-    const exists = await db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(address).first();
-    if (exists) continue;
-    const code = await genUniqueQueryCode(db);
-    if (!code) continue; // 极端情况生成不出唯一码：跳过该行，不出重码
-    await db
-      .prepare('INSERT OR IGNORE INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)')
-      .bind(address, 1, nowISO(), code)
-      .run();
+    if (domStatus.get(domain) !== 1) return recvFail(400, '域名 ' + domain + ' 尚未添加或未启用');
+    if (addrExists.has(address) || seen.has(address)) continue;
+    seen.add(address);
+    pending.push(address);
+  }
+  // 查询码批量生成（同 genUniqueQueryCode 语义：生成不出唯一码的行跳过，不出重码）
+  const codes = await genCodesBatch(db, pending.map(() => ''), null);
+  const inserts = [];
+  let created = 0;
+  for (let i = 0; i < pending.length; i++) {
+    const code = codes[i];
+    if (!code) continue;
+    inserts.push(db.prepare('INSERT OR IGNORE INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)').bind(pending[i], 1, nowISO(), code));
     created++;
   }
+  if (inserts.length) await db.batch(inserts);
   if (created) await logActivity(db, 'mailbox', '收码 API 批量建邮箱 ' + created + ' 个');
   return recvOk({ created: created });
 }
