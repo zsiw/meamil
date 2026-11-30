@@ -411,6 +411,12 @@ td.col-r .act { justify-content: center; }
 /* 弹窗三段式：标题固定 / 中间 .modal-body 滚动 / 尾部固定 */
 .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; flex-shrink: 0; }
+/* 弹窗尾左侧：启用状态（margin-right:auto 把右侧按钮组推到右边） */
+.modal-foot .foot-status {
+  margin-right: auto; align-self: center;
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-2); cursor: pointer; user-select: none; white-space: nowrap;
+}
 .modal-foot.split { justify-content: space-between; align-items: center; }
 .modal-foot.split .sel { height: 32px; }
 

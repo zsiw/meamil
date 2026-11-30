@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.4e516d41.css">
+<link rel="stylesheet" href="/assets/admin.3f346136.css">
 </head>
 <body>
 
@@ -418,11 +418,9 @@
       </div>
       <div class="mbr-dom-list" id="mb-rules-list"></div>
     </div>
-    <div class="radio-line" style="margin-top:14px">
-      <label><input type="checkbox" id="mb-modal-status" checked> 启用状态</label>
-    </div>
     </div>
     <div class="modal-foot">
+      <label class="foot-status"><input type="checkbox" id="mb-modal-status" checked> 启用状态</label>
       <button class="btn btn-ghost" onclick="closeMask('mask-mb')">取消</button>
       <button class="btn btn-primary" id="mb-modal-save">保存</button>
     </div>
@@ -479,12 +477,10 @@
       <div class="mbr-dom-list" id="mbr-rules-list"></div>
     </div>
     <div class="hint" style="margin-top:6px">勾选的规则会绑定到本批生成的每一个邮箱（之后可在列表「编辑」里逐个调整）</div>
-    <div class="radio-line" style="margin:8px 0">
-      <label><input type="checkbox" id="mbr-status" checked> 启用状态</label>
-    </div>
     <div id="mbr-result"></div>
     </div>
     <div class="modal-foot">
+      <label class="foot-status"><input type="checkbox" id="mbr-status" checked> 启用状态</label>
       <button class="btn btn-ghost" onclick="closeMask('mask-mbr')">取消</button>
       <button class="btn btn-primary" id="mbr-save">开始生成</button>
     </div>
@@ -658,11 +654,9 @@
         </div>
         <div id="ru-batch-result"></div>
       </div>
-      <div class="radio-line" style="margin-top:12px">
-        <label><input type="checkbox" id="ru-status" checked> 启用状态</label>
-      </div>
     </div>
     <div class="modal-foot">
+      <label class="foot-status"><input type="checkbox" id="ru-status" checked> 启用状态</label>
       <button class="btn btn-ghost" onclick="closeMask('mask-ru')">取消</button>
       <button class="btn btn-primary" id="ru-modal-save">保存</button>
     </div>
