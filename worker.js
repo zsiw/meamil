@@ -2019,7 +2019,11 @@ function htmlResponse(body, status) {
     '*{box-sizing:border-box;margin:0;padding:0}' +
     'body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2329;font-size:14px}' +
     '.wrap{max-width:960px;margin:0 auto;padding:24px 16px}' +
-    'summary.head{cursor:pointer}.mail[open]>summary.head{margin-bottom:16px}.head h1{font-size:18px;word-break:break-all}.sub{color:#86909c;font-size:12px;margin-top:6px}' +
+    'summary.head{cursor:pointer;list-style:none;position:relative;padding-right:26px}' +
+    'summary.head::-webkit-details-marker{display:none}summary.head::marker{content:""}' +
+    'summary.head::after{content:"▾";position:absolute;right:2px;top:50%;transform:translateY(-50%);color:#86909c;font-size:13px}' +
+    '.mail:not([open])>summary.head::after{transform:translateY(-50%) rotate(-90deg)}' +
+    '.mail[open]>summary.head{margin-bottom:16px}.head h1{font-size:18px;word-break:break-all}.sub{color:#86909c;font-size:12px;margin-top:6px}' +
     '.empty{padding:48px;text-align:center;color:#c9cdd4}' +
     '.frame{width:100%;height:100vh;border:1px solid #e5e6eb;border-radius:10px;background:#fff}' +
     'section+section{margin-top:18px}' +
