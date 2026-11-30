@@ -320,9 +320,12 @@ async function loadDashboard(){
 }
 
 /* ---------- 全部邮箱 ---------- */
+var mbLoadSeq = 0; // 列表加载序号：搜索/翻页连续触发时，过期响应直接丢弃（防旧结果覆盖新结果）
 async function loadMailboxes(){
+  var seq = ++mbLoadSeq;
   try {
     var d = await api('/api/mailboxes?q=' + encodeURIComponent(S.mbQuery) + '&status=' + S.mbStatus);
+    if (seq !== mbLoadSeq) return;
     var items = d.items || [];
     $('mb-total').textContent = items.length;
     for (var xi = 0; xi < items.length; xi++) S.mbIndex[items[xi].id] = items[xi]; // 记录以备导出
@@ -635,9 +638,12 @@ function exportMailboxes(){
 /* ================= 规则管理 ================= */
 function ruleVal(v){ return (v == null || v === '') ? '-' : v; }
 
+var ruLoadSeq = 0;
 async function loadRules(){
+  var seq = ++ruLoadSeq;
   try {
     var d = await api('/api/rules?q=' + encodeURIComponent(S.ruQuery));
+    if (seq !== ruLoadSeq) return;
     var items = d.items || [];
     S.ruItems = items;
     $('ru-total').textContent = items.length;
@@ -1131,11 +1137,14 @@ async function saveMbRandom(){
 }
 
 /* ---------- 全部邮件 ---------- */
+var emLoadSeq = 0;
 async function loadEmails(){
+  var seq = ++emLoadSeq;
   try {
     var size = S.emSize || PAGE_SIZE;
     var d = await api('/api/emails?q=' + encodeURIComponent(S.emQuery) + '&page=' + S.emPage +
       '&pageSize=' + size + '&sort=' + encodeURIComponent(S.emSortKey) + '&order=' + encodeURIComponent(S.emSortDir));
+    if (seq !== emLoadSeq) return;
     S.emTotal = d.total;
     $('em-total').textContent = d.total;
     renderPager($('em-pagination'), d.page, Math.max(1, Math.ceil(d.total / d.pageSize)), d.total, d.pageSize, function(p){ S.emPage = p; loadEmails(); }, function(sz){ S.emSize = sz; S.emPage = 1; loadEmails(); });
@@ -1276,9 +1285,12 @@ async function runPurge(){
 }
 
 /* ---------- 域名管理 ---------- */
+var dmLoadSeq = 0;
 async function loadDomains(){
+  var seq = ++dmLoadSeq;
   try {
     var d = await api('/api/domains');
+    if (seq !== dmLoadSeq) return;
     S.dmItems = d.items || [];
     S.cfConfigured = !!(d.cf && d.cf.configured);
     S.cfToken = (d.cf && d.cf.token) || '';
