@@ -1153,7 +1153,8 @@ function renderMailView(){
   if (S.viewMode === 'raw') {
     body = '<pre style="' + pre + '">' + esc(m.raw_src || '(无原邮件数据)') + '</pre>';
   } else if (S.viewMode === 'text') {
-    body = m.body_text ? '<pre style="' + pre + '">' + esc(m.body_text) + '</pre>' : '<pre style="' + pre + '">' + esc('(无纯文本内容)') + '</pre>';
+    var txt = (m.body_text || '').replace(/\r?\n/g, ' ').replace(/ +/g, ' ').trim();
+    body = '<style>.content-output{font-size:15px;font-weight:500;font-family:"Microsoft YaHei Bold","Microsoft YaHei",sans-serif;word-wrap:break-word;white-space:pre-wrap;margin:0}</style><div class="content-output">' + esc(txt || '(无纯文本内容)') + '</div>';
   } else {
     body = m.body_html || (m.body_text ? '<pre style="' + pre + '">' + esc(m.body_text) + '</pre>' : '');
     if (!body) body = '<pre style="' + pre + '">' + esc(m.raw_src || '(正文为空)') + '</pre>';
