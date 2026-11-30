@@ -2217,16 +2217,23 @@ async function renderRuleQuery(db, mb) {
   const rules = bound.filter((r) => r.status);
   if (!rules.length) return htmlResponse('<div class="wrap"><div class="empty">暂无启用规则</div></div>');
   const parts = [];
+  // ② 搜索范围：每条规则各自「最近 X 封收件」（钳制到 1..1000）。
+  //    所有规则查的是同一邮箱、同一排序的同一批邮件，只是 LIMIT 不同；
+  //    故一次性取「最大搜索范围」的前缀，循环内按各自范围内存切片，
+  //    把 N 条规则的 N 次 DB 往返合并为 1 次（排序确定且一致，结果与逐条 LIMIT 完全相同）。
+  const maxScope = rules.reduce((m, r) => Math.max(m, Math.max(1, Math.min(1000, parseInt(r.search_scope, 10) || 5))), 1);
+  const allRows =
+    (await db
+      .prepare(
+        'SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails WHERE to_addr = ? ORDER BY received_at DESC, id DESC LIMIT ?'
+      )
+      .bind(mb.address, maxScope)
+      .all()).results || [];
   for (const rule of rules) {
     // ① 启用状态：status != 1 的规则不进链（SQL 已过滤）② 搜索范围：最近 X 封收件
     const scope = Math.max(1, Math.min(1000, parseInt(rule.search_scope, 10) || 5));
-    const rows =
-      (await db
-        .prepare(
-          'SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails WHERE to_addr = ? ORDER BY received_at DESC, id DESC LIMIT ?'
-        )
-        .bind(mb.address, scope)
-        .all()).results || [];
+    // 前缀切片 == 逐条 LIMIT scope（排序确定且一致），省掉每条规则一次 DB 往返
+    const rows = allRows.slice(0, scope);
     // ③ 匹配判定 → ④ 显示数量（命中里取最新 Y 封，新→旧）
     const matched = rows.filter((r) => ruleMatchMail(rule, r));
     const count = Math.max(1, Math.min(1000, parseInt(rule.show_count, 10) || 1));
