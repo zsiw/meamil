@@ -2052,13 +2052,14 @@ function htmlToText(html) {
   s = s.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
   s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
   s = s.replace(/<!--[\s\S]*?-->/g, '');
-  // 图片 → 占位（[[IMG]] 暂存，避免被当标签删；末尾转成 <图片>）
-  s = s.replace(/<img\b[^>]*>/gi, '[[IMG]]');
+  // 图片直接清除（不占位）：纯文本不保留图片痕迹
+  s = s.replace(/<img\b[^>]*>/gi, '');
   // 超链接：把 <a href> 的网址用中文（）包在链接文字后，避免纯文本丢失链接地址
   s = s.replace(/<a\b[^>]*?\shref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi, function (m, q, href, inner) {
     const text = String(inner).replace(/<[^>]*>/g, '').trim();
     const url = String(href).trim();
     if (!url || url === '#') return text;
+    if (!text) return ''; // 纯图片链接（图片已清除、无文字）：整条链接一并清除，避免正文只剩（网址）
     return text + '（' + url + '）';
   });
   s = s.replace(/<br\s*\/?>/gi, '\n');
@@ -2066,8 +2067,6 @@ function htmlToText(html) {
   s = s.replace(/<[^>]*>/g, '');
   s = decodeEntities(s);
   s = s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  // 图片占位 → <图片>
-  s = s.replace(/\[\[IMG\]\]/g, '<图片>');
   return s;
 }
 
