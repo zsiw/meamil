@@ -24,8 +24,8 @@ CREATE TABLE IF NOT EXISTS mailboxes (
   query_code      TEXT,
   status          INTEGER DEFAULT 1,
   created_at      TEXT,
-  rule            INTEGER DEFAULT 0,
-  rule_query_code TEXT
+  rule            INTEGER DEFAULT 0,      -- 历史遗留（原「规则邮箱」标识），代码不再读写
+  rule_query_code TEXT                    -- 历史遗留（原「规则邮箱」查询码），代码不再读写
 );
 
 CREATE TABLE IF NOT EXISTS rules (
@@ -88,13 +88,10 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   apiKey = 收码 API 共用 key（5 种传法，fail-closed）
 --   publicToken = /public/genToken 签发的动态令牌（单活）
 -- mailboxes 表字段说明：
---   query_code 查询码（4-32 位字母/数字/_/-，全局唯一；空则自动生成 20 位）——「全部邮箱」用码，
---              访问 /查询码 走旧查看方式（历史列表/指定邮件），无论该邮箱是否在规则邮箱里
---   rule_query_code 规则查询码（同格式，与 query_code 两列全局唯一、互不占用）——「规则邮箱」用码，
---              访问 /规则查询码 走规则执行链查看；规则邮箱添加时自动生成另一套普通查询码
---   rule       归属标识（1/0）：1 = 「规则邮箱」。单向包含——规则邮箱属于全部邮箱，
---              但全部邮箱里的普通邮箱不会出现在「规则邮箱」列表。
---              从「规则邮箱」页新建时写 1，从「全部邮箱」页新建时写 0（默认）。
+--   query_code 查询码（4-32 位字母/数字/_/-，全局唯一；空则自动生成 20 位）——唯一查询码，
+--              访问 /查询码 统一走规则执行链查看（无关联规则时给出引导提示）
+--   rule / rule_query_code 历史遗留列：原「规则邮箱」功能（含第二套查询码）已整体移除，
+--              代码零引用，仅保留列结构兼容既有库；新逻辑只用 query_code
 -- rules 表字段说明（「规则管理」）：
 --   name       规则名称（必填，不可重名）
 --   sender     发件人匹配（邮箱地址关键字）
@@ -109,8 +106,8 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   block_list   屏蔽清单：[{start,end}] JSON（开始/结尾文本组合，可多个）；只适用于纯文本显示
 --   show_chars   显示字符数：纯文本截断上限（默认 500 个）；只适用于纯文本显示
 -- mailbox_rules 表（邮箱 ↔ 规则绑定，可多选）：
---   规则邮箱的添加/编辑里多选关联规则，只用于查询码邮件查看（查询码页按绑定规则跑执行链）；
---   移出规则邮箱保留绑定（加回即恢复）；删除邮箱/删除规则时同步清理绑定。
+--   「全部邮箱」的添加/编辑里多选关联规则，查询码页按绑定规则跑执行链；
+--   删除邮箱/删除规则时同步清理绑定。
 -- domains 表字段说明：
 --   status       启用状态（1/0，域名活动后才能开启）
 --   nameservers  Cloudflare 名称服务器（换行分隔，通常两条）

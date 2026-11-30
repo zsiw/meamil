@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.21747a69.css">
+<link rel="stylesheet" href="/assets/admin.8f22cddc.css">
 </head>
 <body>
 
@@ -63,10 +63,6 @@
       <div class="nav-item" data-page="emails">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
         全部邮件
-      </div>
-      <div class="nav-item" data-page="rule">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
-        规则邮箱
       </div>
       <div class="nav-item" data-page="rules">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
@@ -177,7 +173,7 @@
                   <th style="width:44px"><input type="checkbox" class="checkbox" id="mb-check-all"></th>
                   <th class="sortable" data-sort="address">邮箱<span class="sort-arrow">⇅</span></th>
                   <th class="col-c">查询码</th>
-                  <th class="col-c" id="mb-th-rules" style="display:none">规则名称</th>
+                  <th class="col-c" id="mb-th-rules">规则名称</th>
                   <th class="col-c sortable" data-sort="cnt">收件数量<span class="sort-arrow">⇅</span></th>
                   <th class="col-c">状态</th>
                   <th class="col-c">添加时间</th>
@@ -331,28 +327,6 @@
             </div>
           </div>
           <div class="panel">
-            <div class="panel-head">公开查信页</div>
-            <div class="panel-body">
-              <div class="switch-row">
-                <div>
-                  <div class="switch-label">纯文本显示（时间戳 | 正文）</div>
-                  <div class="hint" style="margin:2px 0 0">开启后公开查信页以纯文本显示，自动清理 HTML 标签；关闭则保持富文本显示。</div>
-                </div>
-              </div>
-              <div class="switch-row">
-                <div class="radio-line" style="gap:10px">
-                  <span class="hint" style="margin:0" title="公开查信页最多显示的邮件封数">显示封数</span>
-                  <input class="field" id="set-pubcount" type="number" min="1" max="1000" step="1" placeholder="200" style="width:84px;text-align:center" title="公开查信页最多显示的邮件封数（1-1000，默认 200），点击「保存」生效">
-                  <button class="btn btn-primary btn-sm" id="set-save-pubcount" title="保存显示封数">保存</button>
-                </div>
-                <div class="radio-line" style="gap:10px">
-                  <div class="switch" id="set-pubplain" title="点击切换"><div class="knob"></div></div>
-                  <span id="set-pubplain-text" style="font-weight:600;min-width:44px">已关闭</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="panel">
             <div class="panel-head">邮件时间</div>
             <div class="panel-body">
               <div class="radio-line">
@@ -425,7 +399,7 @@
     </div>
     <div id="mb-single-wrap">
       <input class="field" id="mb-modal-address" placeholder="邮箱地址，如 user@example.com">
-      <input class="field" id="mb-modal-code" placeholder="查询码（可选，空则自动生成 20 位唯一码，用于 /查询码 公开查信）">
+      <input class="field" id="mb-modal-code" placeholder="查询码（可选，空则自动生成 20 位唯一码，用于 /查询码 查信）">
     </div>
     <div id="mb-batch-wrap" style="display:none">
       <textarea class="ta" id="mb-batch-text" rows="7" placeholder="每行一个：邮箱名---查询码（或用 Tab 分隔）&#10;只填邮箱名则自动生成 20 位查询码&#10;如：user@example.com---ABC123XYZ789QWE4RT6Y&#10;&#10;域名必须已在「域名管理」中添加"></textarea>
@@ -437,9 +411,9 @@
       </div>
       <div id="mb-batch-result"></div>
     </div>
-    <div id="mb-rules-wrap" style="display:none">
+    <div id="mb-rules-wrap">
       <div class="mbr-dom-head" style="margin-top:14px">
-        <span>关联规则（可多选，仅用于查询码邮件查看）</span>
+        <span>关联规则（可多选，查询页按规则执行链展示）</span>
         <span class="hint" style="margin:0"><a class="link-btn" id="mb-rules-all">全选</a> · <a class="link-btn" id="mb-rules-none">清空</a></span>
       </div>
       <div class="mbr-dom-list" id="mb-rules-list"></div>
@@ -710,7 +684,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.03a409f3.js"></script>
+<script src="/assets/admin.cc4994f0.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){
@@ -722,7 +696,7 @@ function toggleSidebar(){
 (function(){
   var TITLES = {
     dashboard: '数据仪表盘', mailboxes: '全部邮箱', emails: '全部邮件',
-    rule: '规则邮箱', rules: '规则管理', domains: '域名管理', settings: '系统设置'
+    rules: '规则管理', domains: '域名管理', settings: '系统设置'
   };
   function syncTitle(){
     var el = document.getElementById('page-title');

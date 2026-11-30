@@ -363,13 +363,6 @@ td.col-r .act { justify-content: center; }
 .ru-block-row .act { flex-shrink: 0; }
 .ru-row .field:disabled, .ru-row .act:disabled, .ru-block-row input:disabled { opacity: .55; cursor: not-allowed; }
 
-/* ===== 删除提示里的锚点：跳转到「规则邮箱」定位该邮箱 ===== */
-.jump-link {
-  color: var(--primary); font-weight: 600; cursor: pointer;
-  text-decoration: underline; text-underline-offset: 3px;
-}
-.jump-link:hover { opacity: .78; }
-
 /* ===== 开关 ===== */
 .switch-row {
   display: flex; align-items: center; justify-content: space-between;
@@ -431,7 +424,7 @@ td.col-r .act { justify-content: center; }
   color: var(--text-1); cursor: pointer;
 }
 
-/* ===== 规则名称 带框按钮（规则邮箱列表）：点击锚定到规则管理对应规则 ===== */
+/* ===== 规则名称 带框按钮（全部邮箱列表）：点击锚定到规则管理对应规则 ===== */
 .rule-chip {
   display: inline-block; margin: 2px 4px 2px 0; padding: 2px 10px;
   border: 1px solid var(--primary); border-radius: 6px; background: var(--primary-weak);

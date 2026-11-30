@@ -8,8 +8,6 @@ var S = {
   dmItems: [], dmSel: {}, dmQuery: '', dmFilter: '', dmSortKey: 'domain', dmSortDir: 'asc', dmPage: 1, dmSize: 20,
   cfConfigured: false, cfMasked: '', cfAccount: '', cfWorker: 'meamil', cfType: 'user', cfToken: '',
   cfg: null, editingMbId: 0, viewMail: null, viewRawMode: false, mbrDomMode: 'round',
-  mbScope: '', // 邮箱模块数据范围：'' = 全部邮箱，'rule' = 规则邮箱（两个菜单共用同一套模块）
-  mbJump: '',  // 从删除提示的锚点跳过来时带的搜索词，用于在「规则邮箱」里定位该邮箱
   ruSel: {}, ruIndex: {}, ruItems: [], ruQuery: '', ruPage: 1, ruSize: 20, editingRuId: 0, ruExportSep: 'tab', ruJump: 0, mbRuleOpts: [],
   captchaEnabled: false, captchaToken: ''
 };
@@ -196,11 +194,7 @@ function hideBoot(){ var b = $('boot'); if (b) b.style.display = 'none'; }
 function showLogin(){ hideBoot(); $('login').style.display = 'flex'; $('app').classList.add('hidden'); loadCaptcha(); }
 function showApp(){ hideBoot(); $('login').style.display = 'none'; $('app').classList.remove('hidden'); }
 
-var PAGES = ['dashboard', 'mailboxes', 'emails', 'rule', 'rules', 'domains', 'settings'];
-/* 「规则邮箱」与「全部邮箱」是同一套模块的两种数据范围，共用同一个 section，
-   所以逻辑页 → 实际 section 需要一步映射（rule → mailboxes）。 */
-var PAGE_SEC = { rule: 'mailboxes' };
-function secOf(p){ return PAGE_SEC[p] || p; }
+var PAGES = ['dashboard', 'mailboxes', 'emails', 'rules', 'domains', 'settings'];
 function initialPage(){
   var h = (location.hash || '').replace(/^#/, '');
   return PAGES.indexOf(h) >= 0 ? h : 'dashboard';
@@ -250,40 +244,11 @@ function switchPage(page){
     items[i].classList.toggle('active', items[i].getAttribute('data-page') === page);
   }
   for (var j = 0; j < PAGES.length; j++) {
-    var sec = $('page-' + secOf(PAGES[j]));
-    if (sec) sec.classList.toggle('hidden', secOf(PAGES[j]) !== secOf(page));
+    var sec = $('page-' + PAGES[j]);
+    if (sec) sec.classList.toggle('hidden', PAGES[j] !== page);
   }
   if (page === 'dashboard') loadDashboard();
-  // 邮箱模块：「全部邮箱」与「规则邮箱」共用同一套 DOM，切换时只换数据范围。
-  // 顺带重置检索/翻页/勾选，避免两套视图互相串状态。
-  if (secOf(page) === 'mailboxes') {
-    var sc = (page === 'rule') ? 'rule' : '';
-    var jump = S.mbJump || '';
-    if (jump) {
-      // 从「全部邮箱」删除提示的锚点跳过来：带上搜索词，直接定位到那个邮箱
-      S.mbScope = sc;
-      S.mbQuery = jump; S.mbStatus = ''; S.mbPage = 1; S.mbSel = {};
-      S.mbJump = '';
-      var je = $('mb-search'); if (je) je.value = jump;
-      var jv = $('mb-status'); if (jv) jv.value = '';
-    } else if (S.mbScope !== sc) {
-      S.mbScope = sc;
-      S.mbQuery = ''; S.mbStatus = ''; S.mbPage = 1; S.mbSel = {};
-      var se = $('mb-search'); if (se) se.value = '';
-      var sv = $('mb-status'); if (sv) sv.value = '';
-    }
-    var suf = $('mb-count-suffix');
-    if (suf) suf.textContent = sc ? ' 个规则邮箱' : ' 个邮箱';
-    var thr = $('mb-th-rules');
-    if (thr) thr.style.display = sc ? '' : 'none';
-    // 「规则邮箱」页的删除 = 移出列表而非删行，按钮文案随范围切换
-    var del = $('mb-delete');
-    if (del) {
-      del.textContent = sc ? '移出' : '删除';
-      del.title = sc ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留在「全部邮箱」）' : '删除选中';
-    }
-    loadMailboxes();
-  }
+  if (page === 'mailboxes') loadMailboxes();
   if (page === 'emails') loadEmails();
   if (page === 'rules') loadRules();
   if (page === 'domains') loadDomains();
@@ -323,7 +288,7 @@ async function loadDashboard(){
 /* ---------- 全部邮箱 ---------- */
 async function loadMailboxes(){
   try {
-    var d = await api('/api/mailboxes?scope=' + encodeURIComponent(S.mbScope) + '&q=' + encodeURIComponent(S.mbQuery) + '&status=' + S.mbStatus);
+    var d = await api('/api/mailboxes?q=' + encodeURIComponent(S.mbQuery) + '&status=' + S.mbStatus);
     var items = d.items || [];
     $('mb-total').textContent = items.length;
     for (var xi = 0; xi < items.length; xi++) S.mbIndex[items[xi].id] = items[xi]; // 记录以备导出
@@ -343,7 +308,7 @@ async function loadMailboxes(){
   } catch (e) {}
 }
 
-/* ---- 邮箱 ↔ 规则绑定：弹窗多选（仅规则邮箱页显示）+ 列表「规则名称」带框按钮 ---- */
+/* ---- 邮箱 ↔ 规则绑定：弹窗多选 + 列表「规则名称」带框按钮 ---- */
 function mbRulesCellHtml(it){
   var rs = (it && it.rules) || [];
   if (!rs.length) return '<span style="color:#c9cdd4">—</span>';
@@ -376,7 +341,6 @@ function renderMbRuleOptions(sel){
 async function openMbRulesPicker(sel){
   var wrap = $('mb-rules-wrap');
   if (!wrap) return;
-  if (S.mbScope !== 'rule') { wrap.style.display = 'none'; return; }
   wrap.style.display = '';
   $('mb-rules-list').innerHTML = '<div class="hint" style="margin:4px 0">加载中…</div>';
   try {
@@ -397,21 +361,20 @@ function jumpToRule(rid){
 
 function renderMailboxes(items){
   var html = '';
-  if (!items.length) html = '<tr><td colspan="' + (S.mbScope === 'rule' ? 8 : 7) + '"><div class="empty">暂无邮箱</div></td></tr>';
+  if (!items.length) html = '<tr><td colspan="8"><div class="empty">暂无邮箱</div></td></tr>';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var checked = S.mbSel[it.id] ? ' checked' : '';
-    // 双查询码按来源分流：规则邮箱列表显示规则查询码（规则执行链），全部邮箱显示普通查询码（旧查看）
-    var code = S.mbScope === 'rule' ? (it.rule_query_code || '') : (it.query_code || '');
+    var code = it.query_code || '';
     html += '<tr>' +
       '<td><input type="checkbox" class="checkbox mb-check" data-id="' + it.id + '"' + checked + '></td>' +
       '<td>' + esc(it.address) + '</td>' +
-      '<td class="col-c">' + (code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(code) + '" target="_blank" title="点击打开' + (S.mbScope === 'rule' ? '规则查询页（规则执行链）' : '公开查询页') + '">' + esc(code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
-      (S.mbScope === 'rule' ? '<td>' + mbRulesCellHtml(it) + '</td>' : '') +
+      '<td class="col-c">' + (code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(code) + '" target="_blank" title="点击打开查询页（规则执行链）">' + esc(code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
+      '<td>' + mbRulesCellHtml(it) + '</td>' +
       '<td class="col-c">' + it.cnt + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
-      '<td class="col-r"><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(code) + '" data-status="' + it.status + '">编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="' + (S.mbScope === 'rule' ? '移出规则邮箱列表（邮箱、查询码、已收邮件均保留）' : '删除该邮箱（含查询码与已收邮件）') + '">' + (S.mbScope === 'rule' ? '移出' : '删除') + '</button></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act mb-edit" data-id="' + it.id + '" data-address="' + esc(it.address) + '" data-code="' + esc(code) + '" data-status="' + it.status + '">编辑</button><button class="act danger mb-del" data-id="' + it.id + '" title="删除该邮箱（含查询码与已收邮件）">删除</button></div></td>' +
       '</tr>';
   }
   $('mb-tbody').innerHTML = html;
@@ -465,7 +428,7 @@ function renderMailboxes(items){
       setMbMode('single');
       $('mb-modal-address').value = this.getAttribute('data-address');
       $('mb-modal-code').value = this.getAttribute('data-code') || '';
-      $('mb-modal-code').placeholder = S.mbScope === 'rule' ? '规则查询码（用于规则执行链查看）' : '查询码（用于 /查询码 公开查信）';
+      $('mb-modal-code').placeholder = '查询码（用于 /查询码 查信，走规则执行链）';
       $('mb-modal-status').checked = this.getAttribute('data-status') === '1';
       openMask('mask-mb');
       var cur = S.mbIndex[S.editingMbId];
@@ -475,7 +438,7 @@ function renderMailboxes(items){
       openMbRulesPicker(sel);
     });
   }
-  // 每行「删除/移出」按钮：复用 deleteMbByIds 核心，语义随 S.mbScope 切换（见下方注释）
+  // 每行「删除」按钮：复用 deleteMbByIds 核心，与工具栏批量删除行为完全一致
   var dels = document.querySelectorAll('#mb-tbody .mb-del');
   for (var d2 = 0; d2 < dels.length; d2++) {
     dels[d2].addEventListener('click', function(){
@@ -502,7 +465,7 @@ function openMbAdd(){
   $('mb-batch-file-name').textContent = '';
   $('mb-batch-result').innerHTML = '';
   $('mb-modal-status').checked = true;
-  $('mb-modal-code').placeholder = S.mbScope === 'rule' ? '规则查询码（可选，空则自动生成；用于规则执行链查看，普通查询码另行自动生成）' : '查询码（可选，空则自动生成 20 位唯一码，用于 /查询码 公开查信）';
+  $('mb-modal-code').placeholder = '查询码（可选，空则自动生成 20 位唯一码，用于 /查询码 查信）';
   openMask('mask-mb');
   openMbRulesPicker({});
 }
@@ -537,10 +500,9 @@ async function saveBatchMailboxes(){
   var status = $('mb-modal-status').checked ? 1 : 0;
   $('mb-modal-save').disabled = true;
   try {
-    var b = { items: items, status: status, rule: S.mbScope === 'rule' ? 1 : 0 };
-    if (S.mbScope === 'rule') b.rule_ids = getMbRuleIds();
+    var b = { items: items, status: status, rule_ids: getMbRuleIds() };
     var r = await api('/api/mailboxes', { method: 'POST', body: b });
-    var html = '<div class="hint">成功 ' + r.added + ' 个' + (r.adopted ? '，已存在并纳入规则邮箱 ' + r.adopted + ' 个' : '') + (r.skipped ? '，已存在跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 行</div>';
+    var html = '<div class="hint">成功 ' + r.added + ' 个' + (r.skipped ? '，已存在跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 行</div>';
     var fails = (r.results || []).filter(function(x){ return !x.ok && !x.skipped; });
     for (var i = 0; i < fails.length && i < 10; i++) {
       html += '<div class="hint" style="color:#cf1322">✕ ' + esc(fails[i].line) + '：' + esc(fails[i].error) + '</div>';
@@ -561,22 +523,14 @@ async function saveMailbox(){
   var address = $('mb-modal-address').value.trim();
   var status = $('mb-modal-status').checked ? 1 : 0;
   var code = $('mb-modal-code').value.trim();
-  // 双查询码按来源分流：规则邮箱页编辑的是规则查询码，全部邮箱页编辑的是普通查询码
-  var codeKey = S.mbScope === 'rule' ? 'rule_query_code' : 'query_code';
-  var ruleIds = S.mbScope === 'rule' ? getMbRuleIds() : null;
+  var ruleIds = getMbRuleIds();
   try {
     if (S.editingMbId) {
-      var body1 = { address: address, status: status };
-      body1[codeKey] = code;
-      if (ruleIds) body1.rule_ids = ruleIds;
-      await api('/api/mailboxes/' + S.editingMbId, { method: 'PUT', body: body1 });
+      await api('/api/mailboxes/' + S.editingMbId, { method: 'PUT', body: { address: address, status: status, query_code: code, rule_ids: ruleIds } });
       toast('保存成功');
     } else {
-      var body2 = { address: address, status: status, rule: S.mbScope === 'rule' ? 1 : 0 };
-      body2[codeKey] = code;
-      if (ruleIds) body2.rule_ids = ruleIds;
-      var r = await api('/api/mailboxes', { method: 'POST', body: body2 });
-      toast(r && r.adopted ? '已纳入规则邮箱' : '保存成功');
+      await api('/api/mailboxes', { method: 'POST', body: { address: address, status: status, query_code: code, rule_ids: ruleIds } });
+      toast('保存成功');
     }
     closeMask('mask-mb');
     loadMailboxes();
@@ -585,56 +539,22 @@ async function saveMailbox(){
 
 async function deleteMailboxes(){
   var ids = Object.keys(S.mbSel).map(Number);
-  var unrule = S.mbScope === 'rule'; // 规则邮箱页：移出列表而非删除邮箱
-  if (!ids.length) { toast(unrule ? '请先勾选要移出的邮箱' : '请先勾选要删除的邮箱'); return; }
+  if (!ids.length) { toast('请先勾选要删除的邮箱'); return; }
   await deleteMbByIds(ids);
 }
 
-/* 核心删除：给定一组邮箱 id，走【确认 → 规则保护 → 删除】完整流程。
-   工具栏批量删除与每行「删除/移出」按钮共用，保证两处行为完全一致。
-   语义随 S.mbScope 切换：规则邮箱页 = 移出列表（仅清 rule 标志）；
-   全部邮箱页 = 真删除，且被规则邮箱占用时拦截。 */
+/* 核心删除：给定一组邮箱 id，走【确认 → 删除】完整流程。
+   工具栏批量删除与每行「删除」按钮共用，保证两处行为完全一致。 */
 async function deleteMbByIds(ids){
-  var unrule = S.mbScope === 'rule'; // 规则邮箱页：移出列表而非删除邮箱
   var one = ids.length === 1;
-  if (unrule) {
-    if (!(await askConfirm({
-      title: '移出规则邮箱',
-      text: (one ? '将该邮箱移出「规则邮箱」列表' : '将选中的 ' + ids.length + ' 个邮箱移出「规则邮箱」列表') + '。邮箱本身、查询码和已收邮件都会保留在「全部邮箱」里，不会丢失。',
-      okText: '移出'
-    }))) return;
-  } else {
-    // 全部邮箱页：已在「规则邮箱」里使用的不允许直接删，提示并锚点跳转过去处理
-    var hit = [];
-    for (var hi = 0; hi < ids.length; hi++) {
-      var itm = S.mbIndex[ids[hi]];
-      if (itm && itm.rule) hit.push(itm);
-    }
-    if (hit.length) {
-      var target = hit.length === 1 ? hit[0].address : '';
-      var escAttr = function(s){ return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); };
-      var link = '<a class="jump-link" href="javascript:void(0)" onclick="gotoRuleMailbox(\'' + escAttr(target) + '\')">规则邮箱删除</a>';
-      var extra = hit.length > 1 ? '<div class="hint">选中 ' + hit.length + ' 个邮箱都在「规则邮箱」里，请逐个移出后再删。</div>' : '';
-      await askConfirm({ title: '无法删除', html: '已在规则邮箱里使用，请先去' + link + '！' + extra, okText: '知道了', hideCancel: true });
-      return;
-    }
-    if (!(await askConfirm({ text: one ? '确定删除该邮箱？删除后其查询码与已收邮件将一并清除。' : '确定删除选中的 ' + ids.length + ' 个邮箱？', okText: '删除' }))) return;
-  }
+  if (!(await askConfirm({ text: one ? '确定删除该邮箱？删除后其查询码与已收邮件将一并清除。' : '确定删除选中的 ' + ids.length + ' 个邮箱？', okText: '删除' }))) return;
   try {
-    await api('/api/mailboxes', { method: 'DELETE', body: { ids: ids, unrule: unrule } });
+    await api('/api/mailboxes', { method: 'DELETE', body: { ids: ids } });
     S.mbSel = {};
-    toast(unrule ? '已移出规则邮箱列表' : '删除成功');
+    toast('删除成功');
     loadMailboxes();
   } catch (e) {}
 }
-
-/* 删除提示里的锚点：跳到「规则邮箱」并定位到该邮箱 */
-function gotoRuleMailbox(address){
-  closeConfirm(false);
-  S.mbJump = address || '';
-  switchPage('rule');
-}
-window.gotoRuleMailbox = gotoRuleMailbox;
 
 /* ---------- 批量导出邮箱（邮箱---https://域名/查询码） ---------- */
 function downloadText(filename, text){
@@ -657,7 +577,7 @@ function exportMailboxes(){
     var it = S.mbIndex[ids[i]];
     if (!it) continue;
     if (!it.query_code) { noCode++; continue; }
-    lines.push(it.address + '---' + location.origin + '/' + (S.mbScope === 'rule' ? (it.rule_query_code || '') : (it.query_code || '')));
+    lines.push(it.address + '---' + location.origin + '/' + (it.query_code || ''));
   }
   if (!lines.length) { toast('选中的邮箱缺少查询码，无法按该格式导出'); return; }
   var t = new Date();
@@ -682,7 +602,7 @@ async function loadRules(){
     if (S.ruPage > pages) S.ruPage = pages;
     renderRules(items.slice((S.ruPage - 1) * size, S.ruPage * size));
     renderPager($('ru-pagination'), S.ruPage, pages, items.length, size, function(p){ S.ruPage = p; loadRules(); }, function(sz){ S.ruSize = sz; S.ruPage = 1; loadRules(); });
-    // 锚点定位：从「规则邮箱」的「规则名称」按钮跳过来 → 翻到对应规则所在页并高亮
+    // 锚点定位：从「全部邮箱」的「规则名称」按钮跳过来 → 翻到对应规则所在页并高亮
     if (S.ruJump) {
       var rid = S.ruJump;
       S.ruJump = 0;
@@ -1112,7 +1032,7 @@ async function saveMbRandom(){
   $('mbr-save').disabled = true;
   try {
     var r = await api('/api/mailboxes/random-generate', { method: 'POST', body: {
-      domains: doms, count: count, prefixLenMin: lenMin, prefixLenMax: lenMax, prefixType: prefixType, domainMode: S.mbrDomMode, codePrefix: codePrefix, status: status, rule: S.mbScope === 'rule' ? 1 : 0
+      domains: doms, count: count, prefixLenMin: lenMin, prefixLenMax: lenMax, prefixType: prefixType, domainMode: S.mbrDomMode, codePrefix: codePrefix, status: status
     }});
     var html = '<div class="hint">成功生成 ' + r.added + ' 个' + (r.skipped ? '，跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 个</div>';
     var fails = (r.results || []).filter(function(x){ return !x.ok; });
@@ -1554,10 +1474,6 @@ async function loadSettings(){
     var captchaOn = d.captcha !== '0' && d.captcha !== 0;
     $('set-captcha').classList.toggle('on', captchaOn);
     updateCaptchaSwitch();
-    var pubPlainOn = d.pubPlain === '1';
-    $('set-pubplain').classList.toggle('on', pubPlainOn);
-    updatePubPlainSwitch();
-    $('set-pubcount').value = d.pubListCount != null && d.pubListCount !== '' ? d.pubListCount : 200;
     var recvOn = d.recvApi && (d.recvApi.enabled === true || d.recvApi.enabled === '1');
     $('set-recvapi').classList.toggle('on', !!recvOn);
     updateRecvApiSwitch();
@@ -1674,43 +1590,6 @@ async function toggleCaptcha(){
     updateCaptchaSwitch();
   }
   el.classList.remove('busy');
-}
-
-function updatePubPlainSwitch(){
-  var on = $('set-pubplain').classList.contains('on');
-  $('set-pubplain-text').textContent = on ? '已开启' : '已关闭';
-  $('set-pubplain-text').style.color = on ? '#00a854' : '#86909c';
-}
-
-// 公开查信页显示开关：纯文本「时间戳 | 正文」/ 富文本（默认）
-async function togglePubPlain(){
-  var el = $('set-pubplain');
-  if (el.classList.contains('busy')) return;
-  var target = el.classList.contains('on') ? 0 : 1;
-  el.classList.toggle('on', target === 1);
-  updatePubPlainSwitch();
-  el.classList.add('busy');
-  try {
-    await api('/api/settings', { method: 'POST', body: { pubPlain: target ? '1' : '0' } });
-    toast(target ? '公开查信页已切换为纯文本显示' : '公开查信页已恢复富文本显示');
-  } catch (e) {
-    el.classList.toggle('on', target !== 1);
-    updatePubPlainSwitch();
-  }
-  el.classList.remove('busy');
-}
-
-// 公开查信页显示封数：最多列出多少封历史邮件（1-1000，默认 200），点击「保存」按钮或回车生效
-async function savePubListCount(){
-  var v = parseInt($('set-pubcount').value, 10);
-  if (isNaN(v)) v = 200;
-  if (v < 1) v = 1;
-  if (v > 1000) v = 1000;
-  $('set-pubcount').value = v;
-  try {
-    await api('/api/settings', { method: 'POST', body: { pubListCount: v } });
-    toast('公开查信页显示封数已保存：最多显示 ' + v + ' 封');
-  } catch (e) {}
 }
 
 /* ---------- 事件绑定 ---------- */
@@ -1927,9 +1806,6 @@ function bind(){
   $('set-save-retention').addEventListener('click', saveRetention);
   $('set-save-wildcard').addEventListener('click', saveWildcard);
   $('set-captcha').addEventListener('click', toggleCaptcha);
-  $('set-pubplain').addEventListener('click', togglePubPlain);
-  $('set-save-pubcount').addEventListener('click', savePubListCount);
-  $('set-pubcount').addEventListener('keydown', function(e){ if (e.key === 'Enter') savePubListCount(); });
   $('set-recvapi').addEventListener('click', toggleRecvApi);
   $('set-save-recvapi').addEventListener('click', saveRecvApiKey);
   $('set-apikey-gen').addEventListener('click', genRecvApiKey);

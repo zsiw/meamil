@@ -429,7 +429,7 @@ eq(await ra.text(), 'INDEX', '未命中静态资源的路径兜底到管理页�
 ra = await worker.fetch(new Request(BASE + '/'), envAssets, {});
 eq(await ra.text(), 'INDEX', '不带凭据的 / 给管理页');
 
-/* --- P. 公开查信页显示封数（pubListCount） --- */
+/* --- P. 造邮件 + 查询码页旧查看方式已移除（供 P2 根入口纯文本用例复用） --- */
 for (let i = 0; i < 5; i++) {
   insMail.run(
     'demo@example.com',
@@ -445,30 +445,13 @@ for (let i = 0; i < 5; i++) {
   );
 }
 const totalMails = sqlite.prepare("SELECT COUNT(*) AS c FROM emails WHERE to_addr = 'demo@example.com'").get().c;
-const countLinks = (html) => (String(html).match(/class="pub-mail-link/g) || []).length;
-r = await call('/api/settings', { method: 'POST', headers: { cookie }, body: { pubListCount: 3 } });
-eq(r.body.ok, true, 'pubListCount 可保存');
+/* 公开查信页旧查看方式（历史列表 / 显示封数 pubListCount / 纯文本页 pubPlain）已整体移除，
+   查询码页统一走规则执行链：未绑定规则 → 「暂无关联规则」，不再列出历史列表。 */
 r = await call('/TESTCODE1234567890AB');
-eq(countLinks(r.body), 3, '公开查询页按设置只列出 3 封');
-ok(String(r.body).includes('共 ' + totalMails + ' 封，显示最近 3 封'), '列表标题标注总数与显示数');
-r = await call('/api/settings', { method: 'POST', headers: { cookie }, body: { pubListCount: 0 } });
-eq(r.body.ok, true, 'pubListCount=0 不报错（自动钳制）');
+ok(String(r.body).includes('暂无关联规则'), '查询码页走规则执行链（无绑定 → 暂无关联规则）');
+ok(!String(r.body).includes('点击查看'), '旧查看方式（历史列表）已彻底移除');
 r = await call('/api/settings', { headers: { cookie } });
-eq(r.body.pubListCount, '1', '低于下限自动钳到 1');
-r = await call('/api/settings', { method: 'POST', headers: { cookie }, body: { pubListCount: 99999 } });
-r = await call('/api/settings', { headers: { cookie } });
-eq(r.body.pubListCount, '1000', '超上限自动钳到 1000');
-r = await call('/TESTCODE1234567890AB');
-eq(countLinks(r.body), totalMails, '上限钳制后全量列出（总数 < 1000）');
-ok(String(r.body).includes('全部邮件（' + totalMails + ' 封，点击查看）'), '未超上限时标题不拆分总数/显示数');
-r = await call('/api/settings', { method: 'POST', headers: { cookie }, body: { pubListCount: 2, pubPlain: '1' } });
-r = await call('/TESTCODE1234567890AB');
-eq((String(r.body).match(/ \| /g) || []).length, 2, '纯文本模式同样受显示封数控制');
-const oneId = sqlite.prepare("SELECT id FROM emails WHERE to_addr = 'demo@example.com' ORDER BY id DESC LIMIT 1").get().id;
-r = await call('/TESTCODE1234567890AB?m=' + oneId);
-eq((String(r.body).match(/ \| /g) || []).length, 1, '纯文本模式 ?m= 指定单封不受封数影响');
-r = await call('/api/settings', { method: 'POST', headers: { cookie }, body: { pubPlain: '0', pubListCount: 200 } });
-eq(r.body.ok, true, '用例收尾恢复默认设置');
+ok(r.body.pubListCount === undefined && r.body.pubPlain === undefined, '设置里不再返回 pubListCount / pubPlain');
 
 /* --- P2. 根入口纯文本格式（mymail-api 全收件风格） --- */
 r = await call('/api/settings', { method: 'POST', headers: { cookie }, body: { apiKey: KEY } });
