@@ -286,6 +286,14 @@ input[type="radio"] { width: 15px; height: 15px; }
 .panel-body { padding: 20px 24px; }
 .section-title { font-size: 15px; font-weight: 600; margin: 0 0 16px; color: var(--text-1); }
 .settings-sub { font-size: 13px; font-weight: 600; color: var(--text-2); }
+.settings-row {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: 8px 16px; align-items: center;
+}
+.settings-row .settings-sub { white-space: nowrap; }
+.settings-row .field { width: 100%; min-width: 0; margin: 0; }
+.settings-row .radio-line { margin: 0; min-width: 0; }
+.settings-row .btn { white-space: nowrap; }
 .settings-grid .panel-body > .settings-block + .settings-block {
   margin-top: 16px; padding-top: 16px; border-top: 1px solid #efeff2;
 }
