@@ -452,6 +452,25 @@ function maskToken(token) {
   return token.slice(0, 6) + '******' + token.slice(-4);
 }
 
+/* 预留配置模块：微软邮箱（Graph API）/ Telegram Bot —— 目前只保存配置，不发起任何外部调用；
+   密钥类字段仅返回掩码给后台回显 */
+async function msGraphSettings(db) {
+  return {
+    client_id: await getSetting(db, 'ms_client_id', ''),
+    tenant_id: await getSetting(db, 'ms_tenant_id', ''),
+    secret_masked: maskToken(await getSetting(db, 'ms_client_secret', '')),
+    secret_set: !!(await getSetting(db, 'ms_client_secret', '')),
+  };
+}
+
+async function telegramBotSettings(db) {
+  return {
+    chat_id: await getSetting(db, 'tg_chat_id', ''),
+    token_masked: maskToken(await getSetting(db, 'tg_bot_token', '')),
+    token_set: !!(await getSetting(db, 'tg_bot_token', '')),
+  };
+}
+
 function cfErrorHint(msg) {
   const m = String(msg || '');
   if (/account\.zone\.create/i.test(m)) {
@@ -1533,6 +1552,8 @@ async function handleApi(request, env, url) {
         key: await getSetting(db, RECV_KEY_SETTING, ''), // 回显用：仅返回给已登录的管理员会话
         masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
       },
+      msGraph: await msGraphSettings(db),
+      telegramBot: await telegramBotSettings(db),
     });
   }
 
@@ -1609,6 +1630,52 @@ async function handleApi(request, env, url) {
           masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
         },
       });
+    }
+    if (
+      body.msClientId !== undefined || body.msTenantId !== undefined ||
+      body.msClientSecret !== undefined || body.msClientSecretClear !== undefined
+    ) {
+      // 微软邮箱（Graph API）预留配置模块：只保存配置，不发起任何外部调用
+      if (body.msClientId !== undefined) {
+        const v = String(body.msClientId || '').trim();
+        if (v && !/^[A-Za-z0-9-]{1,64}$/.test(v)) return json({ error: '应用(客户端) ID 格式不正确' }, 400);
+        await setSetting(db, 'ms_client_id', v);
+      }
+      if (body.msTenantId !== undefined) {
+        const v = String(body.msTenantId || '').trim();
+        if (v && !/^[A-Za-z0-9.-]{1,64}$/.test(v)) return json({ error: '租户 ID 格式不正确' }, 400);
+        await setSetting(db, 'ms_tenant_id', v);
+      }
+      if (body.msClientSecret !== undefined && String(body.msClientSecret || '').trim() !== '') {
+        const v = String(body.msClientSecret || '').trim();
+        if (v.length > 256) return json({ error: '客户端机密过长（最多 256 字符）' }, 400);
+        await setSetting(db, 'ms_client_secret', v);
+        await logActivity(db, 'system', '微软邮箱客户端机密已更新（' + maskToken(v) + '）');
+      }
+      if (body.msClientSecretClear === '1') {
+        await setSetting(db, 'ms_client_secret', '');
+        await logActivity(db, 'system', '微软邮箱客户端机密已清除');
+      }
+      return json({ ok: true, msGraph: await msGraphSettings(db) });
+    }
+    if (body.tgBotToken !== undefined || body.tgChatId !== undefined || body.tgBotTokenClear !== undefined) {
+      // Telegram Bot 预留配置模块：只保存配置，不发起任何外部调用
+      if (body.tgBotToken !== undefined && String(body.tgBotToken || '').trim() !== '') {
+        const v = String(body.tgBotToken || '').trim();
+        if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(v)) return json({ error: 'Bot Token 格式不正确（应形如 123456789:AAF…）' }, 400);
+        await setSetting(db, 'tg_bot_token', v);
+        await logActivity(db, 'system', 'Telegram Bot Token 已更新（' + maskToken(v) + '）');
+      }
+      if (body.tgChatId !== undefined) {
+        const v = String(body.tgChatId || '').trim();
+        if (v && !/^-?\d{3,}$/.test(v) && !/^@[A-Za-z0-9_]{4,}$/.test(v)) return json({ error: 'Chat ID 格式不正确（负数群组/频道 ID 或 @用户名）' }, 400);
+        await setSetting(db, 'tg_chat_id', v);
+      }
+      if (body.tgBotTokenClear === '1') {
+        await setSetting(db, 'tg_bot_token', '');
+        await logActivity(db, 'system', 'Telegram Bot Token 已清除');
+      }
+      return json({ ok: true, telegramBot: await telegramBotSettings(db) });
     }
     if (body.username !== undefined) {
       const u = String(body.username).trim();

@@ -427,6 +427,41 @@
               </div>
             </div>
           </div>
+          <div class="panel">
+            <div class="panel-head">微软邮箱设置（Graph API）</div>
+            <div class="panel-body">
+              <div class="hint" style="margin:0 0 10px">预留配置：Microsoft Graph API（Azure AD 应用注册）的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。建议应用权限：Mail.Read / Mail.ReadWrite / User.Read（委托或应用程序权限按需勾选）。</div>
+              <div class="settings-block">
+                <div class="settings-sub">应用凭据</div>
+                <div class="form-row">
+                  <input class="field" id="set-ms-client-id" placeholder="应用(客户端) ID（Application (client) ID）" autocomplete="off">
+                  <input class="field" id="set-ms-tenant-id" placeholder="租户 ID（Directory (tenant) ID，或 common / organizations）" autocomplete="off">
+                </div>
+                <input class="field" id="set-ms-client-secret" type="password" data-secret placeholder="客户端机密（Client Secret）" autocomplete="off">
+                <div class="hint">机密只保存在本站数据库，接口仅返回掩码回显；输入框留空保存 = 不修改，点「清除机密」删除。</div>
+                <div style="display:flex;gap:10px">
+                  <button class="btn btn-danger" id="set-ms-clear" style="display:none">清除机密</button>
+                  <button class="btn btn-primary" id="set-ms-save" style="margin-left:auto">保存微软邮箱设置</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">Telegram Bot设置</div>
+            <div class="panel-body">
+              <div class="hint" style="margin:0 0 10px">预留配置：Telegram Bot 的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。Bot Token 向 @BotFather 发送 /newbot 获取；Chat ID 可填群组/频道 ID（负数，如 -100xxxxxxxxxx）或 @用户名。</div>
+              <div class="settings-block">
+                <div class="settings-sub">Bot 凭据</div>
+                <input class="field" id="set-tg-token" type="password" data-secret placeholder="Bot Token（123456789:AAF… 格式）" autocomplete="off">
+                <input class="field" id="set-tg-chat" placeholder="Chat ID（群组/频道负数 ID 或 @用户名）" autocomplete="off">
+                <div class="hint">Token 只保存在本站数据库，接口仅返回掩码回显；输入框留空保存 = 不修改，点「清除 Token」删除。</div>
+                <div style="display:flex;gap:10px">
+                  <button class="btn btn-danger" id="set-tg-clear" style="display:none">清除 Token</button>
+                  <button class="btn btn-primary" id="set-tg-save" style="margin-left:auto">保存 Telegram Bot 设置</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
     </div>
@@ -814,7 +849,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.4aa23bd1.js"></script>
+<script src="/assets/admin.6174a1e4.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){
