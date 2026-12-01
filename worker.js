@@ -841,6 +841,8 @@ async function addMailboxesBatch(db, body) {
   let added = 0;
   let skipped = 0;
   const batchRuleIds = normalizeRuleIds(body.rule_ids);
+  const fallbackStatus = body.status === 0 ? 0 : 1;
+  // 每行可自带 status / rule_ids（「导出」文件回导时逐行恢复）；未传则用弹窗的全局默认值
 
   // 预取：域名存在性 / 地址占用 / 自定义查询码占用（每 90 个一查，替代逐行查询）
   const domNeed = new Set();
@@ -891,7 +893,9 @@ async function addMailboxesBatch(db, body) {
     seenCode.add(wantCode || '');
     if (!code) genIdx.push(slots.length);
     seenCode.add(code);
-    slots.push({ line, address, code: code || null });
+    const st = it.status === 0 || it.status === 1 || it.status === '0' || it.status === '1' ? (Number(it.status) ? 1 : 0) : fallbackStatus;
+    const rids = it.rule_ids !== undefined ? (normalizeRuleIds(it.rule_ids) || []) : (batchRuleIds || []);
+    slots.push({ line, address, code: code || null, status: st, ruleIds: rids });
   }
 
   // 自动码：批量生成并对库查重（避让本批全部自定义码，不出重码）
@@ -911,9 +915,17 @@ async function addMailboxesBatch(db, body) {
   // 写入：INSERT 走 db.batch（1 次往返）；规则绑定批量校验 + 批量写入
   const pending = slots.filter((s) => !s.out && s.code);
   if (pending.length) {
-    const status = body.status === 0 ? 0 : 1;
-    await db.batch(pending.map((s) => db.prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)').bind(s.address, status, nowISO(), s.code)));
-    if (batchRuleIds) await bindRulesBulk(db, pending.map((s) => s.address), batchRuleIds);
+    await db.batch(pending.map((s) => db.prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)').bind(s.address, s.status, nowISO(), s.code)));
+    // 规则绑定：按每行 rule_ids 分组批量绑定（行内未指定时已回退为 body.rule_ids，旧调用行为不变）
+    const byRules = new Map();
+    for (const s of pending) {
+      if (!s.ruleIds || !s.ruleIds.length) continue;
+      const key = s.ruleIds.slice().sort((a, b) => a - b).join(',');
+      let g = byRules.get(key);
+      if (!g) { g = { ids: s.ruleIds, addrs: [] }; byRules.set(key, g); }
+      g.addrs.push(s.address);
+    }
+    for (const g of byRules.values()) await bindRulesBulk(db, g.addrs, g.ids);
     added = pending.length;
   }
   const results = slots.map((s) => s.out || { line: s.line, address: s.address, ok: true, code: s.code });

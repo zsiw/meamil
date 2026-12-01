@@ -162,6 +162,7 @@
             </select>
             <button class="btn btn-ghost" id="mb-refresh" title="刷新">刷新</button>
             <button class="btn btn-danger" id="mb-delete" title="删除选中">删除</button>
+            <button class="btn btn-ghost" id="mb-export-data" title="导出选中邮箱的全部数据（地址/查询码/状态/规则/添加时间），文件可原样回导「批量添加」">导出</button>
             <button class="btn btn-ghost" id="mb-export" title="导出选中的邮箱（邮箱---https://域名/查询码）">📄 导出链接</button>
             <div class="grow"></div>
             <span class="count"><b id="mb-total">0</b><span id="mb-count-suffix"> 个邮箱</span></span>
@@ -402,8 +403,23 @@
       <input class="field" id="mb-modal-code" placeholder="查询码（可选，空则自动生成 20 位唯一码，用于 /查询码 查信）">
     </div>
     <div id="mb-batch-wrap" style="display:none">
-      <textarea class="ta" id="mb-batch-text" rows="7" placeholder="每行一个：邮箱名---查询码（或用 Tab 分隔）&#10;只填邮箱名则自动生成 20 位查询码&#10;如：user@example.com---ABC123XYZ789QWE4RT6Y&#10;&#10;域名必须已在「域名管理」中添加"></textarea>
-      <div class="hint" id="mb-batch-hint">格式：邮箱名---查询码 或 邮箱名+Tab+查询码；只填邮箱名则自动生成。重复/未添加域名的行会跳过并提示。</div>
+      <div class="radio-line" id="mb-sep-row">
+        <span>分隔符</span>
+        <label><input type="radio" name="mb-sep" value="tab" checked> Tab</label>
+        <label><input type="radio" name="mb-sep" value="comma"> 逗号 ,</label>
+        <label><input type="radio" name="mb-sep" value="semicolon"> 分号 ;</label>
+        <label><input type="radio" name="mb-sep" value="custom"> 自定义</label>
+      </div>
+      <input class="field" id="mb-sep-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
+      <textarea class="ta" id="mb-batch-text" rows="7" placeholder="每行一条邮箱，字段用所选分隔符分隔：
+邮箱地址<分隔符>查询码<分隔符>状态<分隔符>规则名称<分隔符>添加时间
+前 2 列必填（查询码可写 - 自动生码），后 3 列可选，缺省用弹窗默认值
+状态填：启用/停用；规则名称多个用 | 分隔；旧「邮箱---查询码」写法照常兼容
+示例（Tab 分隔）：
+user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
+
+域名必须已在「域名管理」中添加"></textarea>
+      <div class="hint" id="mb-batch-hint">格式：邮箱地址、查询码、状态、规则名称、添加时间（按所选分隔符分隔），与「导出」格式一致，可原样回导。查询码/规则名称空值写 <b>-</b> 或留空（导出时空值也是 -）；状态填 启用/停用；规则名称多个用 <b>|</b> 分隔（按「规则管理」名称匹配），<b>建议分隔符不要选 |</b>；末列添加时间为导出信息列，导入忽略。旧「邮箱---查询码」/ Tab 两列写法照常兼容；只填邮箱名自动生成 20 位查询码。重复/未添加域名的行会跳过并提示。</div>
       <div style="display:flex;gap:10px;align-items:center;margin:10px 0">
         <button class="btn btn-ghost" id="mb-batch-file-btn" type="button">📄 导入文件</button>
         <input type="file" id="mb-batch-file" accept=".txt,.csv" style="display:none">
@@ -687,9 +703,33 @@
   </div>
 </div>
 
+<!-- 邮箱 数据导出 弹窗 -->
+<div class="mask" id="mask-mbx">
+  <div class="modal" style="width:440px">
+    <button class="modal-close" title="关闭" onclick="closeMask('mask-mbx')">×</button>
+    <h3>导出邮箱</h3>
+    <div class="modal-body">
+      <div class="radio-line" id="mbx-sep-row">
+        <span>分隔符</span>
+        <label><input type="radio" name="mbx-sep" value="tab" checked> Tab</label>
+        <label><input type="radio" name="mbx-sep" value="comma"> 逗号 ,</label>
+        <label><input type="radio" name="mbx-sep" value="semicolon"> 分号 ;</label>
+        <label><input type="radio" name="mbx-sep" value="custom"> 自定义</label>
+      </div>
+      <input class="field" id="mbx-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
+      <div class="hint">导出文本每行一条邮箱（共 5 列）：邮箱地址、查询码、状态、规则名称、添加时间（按所选分隔符分隔）。空字段导出为 <b>-</b>（与批量导入的空值写法一致，导入时 - 和留空都算空）。规则名称多个用 <b>|</b> 分隔，<b>建议分隔符不要选 |</b>。导出文件可到「添加邮箱 → 批量添加」原样回导（旧 2 列格式也兼容）。</div>
+      <div class="hint" id="mbx-count"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeMask('mask-mbx')">取消</button>
+      <button class="btn btn-primary" id="mbx-run">导出</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.fe2683e9.js"></script>
+<script src="/assets/admin.caba0e6e.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

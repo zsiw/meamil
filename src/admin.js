@@ -518,18 +518,32 @@ function openMbAdd(){
   openMbRulesPicker({});
 }
 
-// 解析批量文本：每行 邮箱名---查询码 或 邮箱名<Tab>查询码，只填邮箱名则自动生码
-function parseBatchLines(text){
+/* 解析批量文本（与「导出」格式互逆）：每行
+     邮箱地址<分隔符>查询码<分隔符>状态<分隔符>规则名称<分隔符>添加时间
+   - 分隔符按批量区所选（默认 Tab）；行里没有所选分隔符时回退 Tab，再回退旧「---」写法
+   - 查询码/规则名称空值：写 - 或留空都可以（导出时空值也是 -）；只填邮箱名则自动生码
+   - 状态：启用/停用（或 1/0），缺省用弹窗「启用状态」
+   - 规则名称：多个用 | 分隔（按「规则管理」名称匹配）；缺省用弹窗勾选的关联规则
+   - 末列添加时间为导出信息列，导入忽略 */
+function dashEmpty(s){ return s === '-' ? '' : s; }
+function parseBatchLines(text, sep){
+  sep = sep || '\t';
   var lines = String(text || '').split(/\r?\n/);
   var items = [];
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
     if (!line) continue;
-    var addr = line, code = '';
-    var ti = line.indexOf('\t');
-    if (ti >= 0) {
-      addr = line.slice(0, ti).trim();
-      code = line.slice(ti + 1).trim();
+    var addr = line, code = '', status, ruleNames;
+    var useSep = line.indexOf(sep) >= 0 ? sep : (line.indexOf('\t') >= 0 ? '\t' : '');
+    if (useSep) {
+      var f = line.split(useSep);
+      addr = (f[0] || '').trim();
+      code = dashEmpty((f[1] || '').trim());
+      var st = (f[2] || '').trim();
+      if (st === '启用' || st === '1') status = 1;
+      else if (st === '停用' || st === '0') status = 0;
+      var rn = dashEmpty((f[3] || '').trim());
+      if (f.length > 3) ruleNames = rn ? rn.split('|').map(function(x){ return x.trim(); }).filter(Boolean) : [];
     } else {
       var parts = line.split('---');
       if (parts.length > 1) {
@@ -537,20 +551,47 @@ function parseBatchLines(text){
         code = parts.slice(1).join('---').trim();
       }
     }
-    items.push({ address: addr, query_code: code, line: line });
+    items.push({ address: addr, query_code: code, status: status, rule_names: ruleNames, line: line });
   }
   return items;
 }
 
+/* 批量区分隔符（导入解析用，与弹窗单选同步） */
+function mbSepChar(){
+  var el = document.querySelector('input[name="mb-sep"]:checked');
+  var v = el ? el.value : 'tab';
+  return v === 'comma' ? ',' : v === 'semicolon' ? ';' : v === 'custom' ? ($('mb-sep-custom').value || '') : '\t';
+}
+
 async function saveBatchMailboxes(){
-  var items = parseBatchLines($('mb-batch-text').value);
+  var items = parseBatchLines($('mb-batch-text').value, mbSepChar());
   if (!items.length) { toast('请先输入或导入要添加的邮箱'); return; }
-  var status = $('mb-modal-status').checked ? 1 : 0;
+  var defStatus = $('mb-modal-status').checked ? 1 : 0;
+  var defRuleIds = collectRuleIds('mb-rules-list');
+  // 行内「规则名称」→ 规则 id（按「规则管理」名称匹配；找不到的名称跳过绑定并提示）
+  var nameToId = {};
+  var opts = S.mbRuleOpts || [];
+  for (var o = 0; o < opts.length; o++) nameToId[opts[o].name] = opts[o].id;
+  var unknown = {};
+  var payload = [];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i], ids = defRuleIds;
+    if (it.rule_names) {
+      ids = [];
+      for (var j = 0; j < it.rule_names.length; j++) {
+        var rid = nameToId[it.rule_names[j]];
+        if (rid) ids.push(rid); else unknown[it.rule_names[j]] = true;
+      }
+    }
+    payload.push({ address: it.address, query_code: it.query_code, line: it.line, status: it.status !== undefined ? it.status : defStatus, rule_ids: ids });
+  }
   $('mb-modal-save').disabled = true;
   try {
-    var b = { items: items, status: status, rule_ids: collectRuleIds('mb-rules-list') };
+    var b = { items: payload, status: defStatus, rule_ids: defRuleIds };
     var r = await api('/api/mailboxes', { method: 'POST', body: b });
     var html = '<div class="hint">成功 ' + r.added + ' 个' + (r.skipped ? '，已存在跳过 ' + r.skipped + ' 个' : '') + '，共 ' + r.total + ' 行</div>';
+    var un = Object.keys(unknown);
+    if (un.length) html += '<div class="hint" style="color:#d46b08">⚠ 未找到同名规则，已跳过绑定：' + esc(un.join('、')) + '</div>';
     var fails = (r.results || []).filter(function(x){ return !x.ok && !x.skipped; });
     for (var i = 0; i < fails.length && i < 10; i++) {
       html += '<div class="hint" style="color:#cf1322">✕ ' + esc(fails[i].line) + '：' + esc(fails[i].error) + '</div>';
@@ -633,6 +674,52 @@ function exportMailboxes(){
   var name = '邮箱导出_' + t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + '_' + pad(t.getHours()) + pad(t.getMinutes()) + pad(t.getSeconds()) + '.txt';
   downloadText(name, lines.join('\n'));
   toast('已导出 ' + lines.length + ' 个邮箱' + (noCode ? '（跳过 ' + noCode + ' 个无查询码）' : ''));
+}
+
+/* ---------- 批量导出邮箱数据（5 列，与「批量添加」格式互逆，可原样回导） ---------- */
+function mbxSepChar(){
+  var el = document.querySelector('input[name="mbx-sep"]:checked');
+  var v = el ? el.value : 'tab';
+  return v === 'comma' ? ',' : v === 'semicolon' ? ';' : v === 'custom' ? $('mbx-custom').value : '\t';
+}
+
+function openMbExportData(){
+  var ids = Object.keys(S.mbSel).map(Number);
+  if (!ids.length) { toast('请先勾选要导出的邮箱'); return; }
+  $('mbx-count').textContent = '将导出 ' + ids.length + ' 个邮箱';
+  var radios = document.querySelectorAll('input[name="mbx-sep"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === 'tab';
+  $('mbx-custom').value = '';
+  $('mbx-custom').style.display = 'none';
+  openMask('mask-mbx');
+}
+
+function doExportMailboxData(){
+  var sep = mbxSepChar();
+  if (!sep) { toast('请填写自定义分隔符'); return; }
+  if (sep === '|') { toast('分隔符不能用 |（规则名称内用 | 分隔）'); return; }
+  var ids = Object.keys(S.mbSel).map(Number);
+  if (!ids.length) { toast('请先勾选要导出的邮箱'); return; }
+  var lines = [];
+  for (var i = 0; i < ids.length; i++) {
+    var it = S.mbIndex[ids[i]];
+    if (!it) continue;
+    var names = (it.rules || []).map(function(r){ return r.name; });
+    lines.push([
+      it.address,
+      it.query_code || '-',
+      it.status ? '启用' : '停用',
+      names.length ? names.join('|') : '-',
+      it.created_at || ''
+    ].join(sep));
+  }
+  if (!lines.length) { toast('没有可导出的邮箱'); return; }
+  var t = new Date();
+  var pad = function(n){ return (n < 10 ? '0' : '') + n; };
+  var name = '邮箱导出_' + t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + '_' + pad(t.getHours()) + pad(t.getMinutes()) + pad(t.getSeconds()) + '.txt';
+  downloadText(name, lines.join('\n'));
+  closeMask('mask-mbx');
+  toast('已导出 ' + lines.length + ' 个邮箱');
 }
 
 /* ================= 规则管理 ================= */
@@ -1726,6 +1813,20 @@ function bind(){
   $('mb-refresh').addEventListener('click', loadMailboxes);
   $('mb-delete').addEventListener('click', deleteMailboxes);
   $('mb-export').addEventListener('click', exportMailboxes);
+  $('mb-export-data').addEventListener('click', openMbExportData);
+  $('mbx-run').addEventListener('click', doExportMailboxData);
+  var mbxSeps = document.querySelectorAll('input[name="mbx-sep"]');
+  for (var mx = 0; mx < mbxSeps.length; mx++) {
+    mbxSeps[mx].addEventListener('change', function(){
+      $('mbx-custom').style.display = this.value === 'custom' ? '' : 'none';
+    });
+  }
+  var mbSeps = document.querySelectorAll('input[name="mb-sep"]');
+  for (var ms = 0; ms < mbSeps.length; ms++) {
+    mbSeps[ms].addEventListener('change', function(){
+      $('mb-sep-custom').style.display = this.value === 'custom' ? '' : 'none';
+    });
+  }
   $('mb-search').addEventListener('input', function(){ S.mbQuery = this.value; S.mbPage = 1; loadMailboxes(); });
   $('mb-status').addEventListener('change', function(){ S.mbStatus = this.value; S.mbPage = 1; loadMailboxes(); });
   $('mb-check-all').addEventListener('change', function(){
@@ -1921,7 +2022,7 @@ function bind(){
     var reader = new FileReader();
     reader.onload = function(){
       $('mb-batch-text').value = String(reader.result || '');
-      $('mb-batch-file-name').textContent = f.name + '（' + parseBatchLines(reader.result).length + ' 行）';
+      $('mb-batch-file-name').textContent = f.name + '（' + parseBatchLines(reader.result, mbSepChar()).length + ' 行）';
     };
     reader.readAsText(f, 'utf-8');
   });
