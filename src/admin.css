@@ -449,7 +449,7 @@ td.col-r .act { justify-content: center; }
 .ru-duo .hint { margin: 4px 0 0; line-height: 1.5; }
 .ru-row .field:disabled, .ru-row .act:disabled, .ru-block-row input:disabled { opacity: .55; cursor: not-allowed; }
 
-/* 全收件设置：查看页链接（左侧复制图标 + 完整 URL，点击新页面打开） */
+/* 全收件设置：查看页链接（完整 URL + 右侧复制图标，点击链接新页面打开） */
 .kr-link { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .kr-link-copy {
   width: 28px; height: 28px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
