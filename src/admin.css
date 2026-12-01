@@ -285,6 +285,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 }
 .panel-body { padding: 20px 24px; }
 .section-title { font-size: 15px; font-weight: 600; margin: 0 0 16px; color: var(--text-1); }
+.settings-sub { font-size: 13px; font-weight: 600; color: var(--text-2); }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; margin: 0 -6px -12px; }
 .grid2 > .panel, .grid2 > .card { margin: 0 6px 12px; }
 

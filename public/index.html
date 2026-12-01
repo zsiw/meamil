@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.c98bf077.css">
+<link rel="stylesheet" href="/assets/admin.da017087.css">
 </head>
 <body>
 
@@ -301,59 +301,55 @@
       <section id="page-settings" class="hidden">
         <div class="settings-grid">
           <div class="panel">
-            <div class="panel-head">登录账号</div>
+            <div class="panel-head">登录设置</div>
             <div class="panel-body">
               <div class="settings-block">
+                <div class="settings-sub">登录账号</div>
                 <div class="form-row">
                   <input class="field" id="set-user" placeholder="登录用户名">
                   <input class="field" id="set-pass" type="password" placeholder="登录密码（留空则不修改）">
                 </div>
                 <button class="btn btn-primary" id="set-save-account">保存账号设置</button>
               </div>
-            </div>
-          </div>
-          <div class="panel">
-            <div class="panel-head">登录安全</div>
-            <div class="panel-body">
-              <div class="switch-row">
-                <div>
-                  <div class="switch-label">登录框图片验证码</div>
-                  <div class="hint" style="margin:2px 0 0">开启后，登录时需输入图片中的验证码，可有效防止暴力破解。</div>
-                </div>
-                <div class="radio-line" style="gap:10px">
-                  <div class="switch" id="set-captcha" title="点击切换"><div class="knob"></div></div>
-                  <span id="set-captcha-text" style="font-weight:600;min-width:44px">已开启</span>
+              <div class="settings-block">
+                <div class="settings-sub">登录安全</div>
+                <div class="switch-row">
+                  <div>
+                    <div class="switch-label">登录框图片验证码</div>
+                    <div class="hint" style="margin:2px 0 0">开启后，登录时需输入图片中的验证码，可有效防止暴力破解。</div>
+                  </div>
+                  <div class="radio-line" style="gap:10px">
+                    <div class="switch" id="set-captcha" title="点击切换"><div class="knob"></div></div>
+                    <span id="set-captcha-text" style="font-weight:600;min-width:44px">已开启</span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
           <div class="panel">
-            <div class="panel-head">邮件时间</div>
-            <div class="panel-body">
-              <div class="radio-line">
-                <label><input type="radio" name="mailtime" value="original"> 原时间</label>
-                <label><input type="radio" name="mailtime" value="china"> 中国时区（UTC+8）</label>
-              </div>
-              <button class="btn btn-primary" id="set-save-time">保存时间设置</button>
-            </div>
-          </div>
-          <div class="panel">
-            <div class="panel-head">通配域名（自动建号）</div>
-            <div class="panel-body">
-              <div class="radio-line">
-                <label><input type="checkbox" id="set-wildcard"> 开启通配（所有域名下的来信均接收）</label>
-              </div>
-              <div class="hint">开启后，未登记的地址来信时自动建号并生成 20 位查询码；关闭后仅全部邮箱中的邮箱可收信。</div>
-              <button class="btn btn-primary" id="set-save-wildcard">保存通配设置</button>
-            </div>
-          </div>
-          <div class="panel">
-            <div class="panel-head">邮件保留（自动清理旧邮件）</div>
+            <div class="panel-head">邮件设置</div>
             <div class="panel-body">
               <div class="settings-block">
+                <div class="settings-sub">邮件时间</div>
+                <div class="radio-line">
+                  <label><input type="radio" name="mailtime" value="original"> 原时间</label>
+                  <label><input type="radio" name="mailtime" value="china"> 中国时区（UTC+8）</label>
+                </div>
+                <button class="btn btn-primary" id="set-save-time">保存时间设置</button>
+              </div>
+              <div class="settings-block">
+                <div class="settings-sub">邮件保留（自动清理旧邮件）</div>
                 <input class="field" id="set-retention" type="number" min="0" max="3650" placeholder="保留天数，如 30（0 = 永久保留）">
                 <div class="hint">超过天数的邮件在收信时自动删除；活动日志自动保留最近 500 条。免费版 D1 上限 500MB。</div>
                 <button class="btn btn-primary" id="set-save-retention">保存保留设置</button>
+              </div>
+              <div class="settings-block">
+                <div class="settings-sub">通配域名（自动建号）</div>
+                <div class="radio-line">
+                  <label><input type="checkbox" id="set-wildcard"> 开启通配（所有域名下的来信均接收）</label>
+                </div>
+                <div class="hint">开启后，未登记的地址来信时自动建号并生成 20 位查询码；关闭后仅全部邮箱中的邮箱可收信。</div>
+                <button class="btn btn-primary" id="set-save-wildcard">保存通配设置</button>
               </div>
             </div>
           </div>
