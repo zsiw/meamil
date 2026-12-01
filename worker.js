@@ -696,6 +696,18 @@ async function cfUpdateCatchAllRule(token, zoneId, workerName) {
 
 /* ---------------- 邮箱 ↔ 规则绑定（「全部邮箱」多选规则，用于查询码执行链） ---------------- */
 /* rule_ids 归一化：数组 → 去重正整数数组；未传（null）= 不改动 */
+/* 导入行的「添加时间」归一化：ISO 或 'YYYY-MM-DD HH:MM[:SS]'（无时区按 UTC）→ UTC ISO；空/-/非法 → null（调用方回退导入时间） */
+function normalizeCreatedAt(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s || s === '-') return null;
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?(\.\d{1,3})?(Z|[+-]\d{2}:?\d{2})?$/);
+  if (!m) return null;
+  const off = m[5] ? m[5].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2') : 'Z'; // +0800 → +08:00
+  const iso = m[1] + 'T' + m[2] + (m[3] || ':00') + (m[4] || '.000') + off;
+  const t = Date.parse(iso);
+  return isNaN(t) ? null : new Date(t).toISOString();
+}
+
 function normalizeRuleIds(v) {
   if (!Array.isArray(v)) return null;
   const seen = new Set();
@@ -895,7 +907,8 @@ async function addMailboxesBatch(db, body) {
     seenCode.add(code);
     const st = it.status === 0 || it.status === 1 || it.status === '0' || it.status === '1' ? (Number(it.status) ? 1 : 0) : fallbackStatus;
     const rids = it.rule_ids !== undefined ? (normalizeRuleIds(it.rule_ids) || []) : (batchRuleIds || []);
-    slots.push({ line, address, code: code || null, status: st, ruleIds: rids });
+    const createdAt = normalizeCreatedAt(it.created_at) || nowISO(); // 未填/非法 → 导入时间
+    slots.push({ line, address, code: code || null, status: st, ruleIds: rids, createdAt });
   }
 
   // 自动码：批量生成并对库查重（避让本批全部自定义码，不出重码）
@@ -915,7 +928,7 @@ async function addMailboxesBatch(db, body) {
   // 写入：INSERT 走 db.batch（1 次往返）；规则绑定批量校验 + 批量写入
   const pending = slots.filter((s) => !s.out && s.code);
   if (pending.length) {
-    await db.batch(pending.map((s) => db.prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)').bind(s.address, s.status, nowISO(), s.code)));
+    await db.batch(pending.map((s) => db.prepare('INSERT INTO mailboxes (address, status, created_at, query_code) VALUES (?,?,?,?)').bind(s.address, s.status, s.createdAt, s.code)));
     // 规则绑定：按每行 rule_ids 分组批量绑定（行内未指定时已回退为 body.rule_ids，旧调用行为不变）
     const byRules = new Map();
     for (const s of pending) {

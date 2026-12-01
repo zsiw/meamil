@@ -524,7 +524,7 @@ function openMbAdd(){
    - 查询码/规则名称空值：写 - 或留空都可以（导出时空值也是 -）；只填邮箱名则自动生码
    - 状态：启用/停用（或 1/0），缺省用弹窗「启用状态」
    - 规则名称：多个用 | 分隔（按「规则管理」名称匹配）；缺省用弹窗勾选的关联规则
-   - 末列添加时间为导出信息列，导入忽略 */
+   - 添加时间（末列）：留空/- 取导入时间；填写则保留原时间（如 2026-11-29 20:35:06 或 ISO） */
 function dashEmpty(s){ return s === '-' ? '' : s; }
 function parseBatchLines(text, sep){
   sep = sep || '\t';
@@ -533,7 +533,7 @@ function parseBatchLines(text, sep){
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
     if (!line) continue;
-    var addr = line, code = '', status, ruleNames;
+    var addr = line, code = '', status, ruleNames, created;
     var useSep = line.indexOf(sep) >= 0 ? sep : (line.indexOf('\t') >= 0 ? '\t' : '');
     if (useSep) {
       var f = line.split(useSep);
@@ -544,6 +544,8 @@ function parseBatchLines(text, sep){
       else if (st === '停用' || st === '0') status = 0;
       var rn = dashEmpty((f[3] || '').trim());
       if (f.length > 3) ruleNames = rn ? rn.split('|').map(function(x){ return x.trim(); }).filter(Boolean) : [];
+      var ct = dashEmpty((f[4] || '').trim());
+      if (f.length > 4 && ct) created = ct;
     } else {
       var parts = line.split('---');
       if (parts.length > 1) {
@@ -551,7 +553,7 @@ function parseBatchLines(text, sep){
         code = parts.slice(1).join('---').trim();
       }
     }
-    items.push({ address: addr, query_code: code, status: status, rule_names: ruleNames, line: line });
+    items.push({ address: addr, query_code: code, status: status, rule_names: ruleNames, created_at: created, line: line });
   }
   return items;
 }
@@ -583,7 +585,7 @@ async function saveBatchMailboxes(){
         if (rid) ids.push(rid); else unknown[it.rule_names[j]] = true;
       }
     }
-    payload.push({ address: it.address, query_code: it.query_code, line: it.line, status: it.status !== undefined ? it.status : defStatus, rule_ids: ids });
+    payload.push({ address: it.address, query_code: it.query_code, line: it.line, status: it.status !== undefined ? it.status : defStatus, rule_ids: ids, created_at: it.created_at });
   }
   $('mb-modal-save').disabled = true;
   try {

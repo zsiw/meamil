@@ -105,11 +105,13 @@ async function main() {
   eq(items[0].query_code, 'CODEAAAA1111', '列2 查询码');
   eq(items[0].status, 1, '列3 状态 启用→1');
   eq(items[0].rule_names, ['规则A', '规则B'], '列4 规则名称按 | 拆分');
+  eq(items[0].created_at, '2026-11-29T20:35:06.000Z', '列5 添加时间原样保留');
 
-  items = parseBatchLines('b@ex.com\t-\t停用\t-\t2026-11-29T20:35:06.000Z', '\t');
+  items = parseBatchLines('b@ex.com\t-\t停用\t-\t-', '\t');
   eq(items[0].query_code, '', '查询码 - 视为空（自动生码）');
   eq(items[0].status, 0, '状态 停用→0');
   eq(items[0].rule_names, [], '规则名称 - 视为空数组（不绑定）');
+  eq(items[0].created_at, undefined, '添加时间 - 视为空（取导入时间）');
 
   /* ---------- 2) 自定义分隔符 ---------- */
   items = parseBatchLines('c@ex.com;CODE999999;启用;-;', ';');
@@ -162,17 +164,20 @@ async function main() {
       status: 1,
       rule_ids: [idB],
       items: [
-        { address: 'a1@ex.com', query_code: 'CODEAAAA1111', status: 0, rule_ids: [idA] }, // 行内自带
-        { address: 'a2@ex.com', query_code: 'CODEBBBB2222' }, // 缺省 → 全局默认
-        { address: 'a3@ex.com', query_code: 'CODECCCC3333', status: 0, rule_ids: [] }, // 明确不绑规则
+        { address: 'a1@ex.com', query_code: 'CODEAAAA1111', status: 0, rule_ids: [idA], created_at: '2020-01-02 03:04:05' }, // 行内自带
+        { address: 'a2@ex.com', query_code: 'CODEBBBB2222' }, // 缺省 → 全局默认 + 导入时间
+        { address: 'a3@ex.com', query_code: 'CODECCCC3333', status: 0, rule_ids: [], created_at: '-' }, // 明确不绑规则，时间取导入时间
       ],
     },
   });
   eq(batch.body.added, 3, '批量添加成功 3 个');
 
-  const rows = sqlite.prepare('SELECT address, status, query_code FROM mailboxes ORDER BY address').all();
+  const rows = sqlite.prepare('SELECT address, status, query_code, created_at FROM mailboxes ORDER BY address').all();
   eq(rows.map((r) => r.status), [0, 1, 0], '每行状态：行内覆盖/缺省用全局/行内覆盖');
   eq(rows.map((r) => r.query_code), ['CODEAAAA1111', 'CODEBBBB2222', 'CODECCCC3333'], '查询码按行写入');
+  eq(rows[0].created_at, '2020-01-02T03:04:05.000Z', '添加时间：填写则保留原时间（归一化为 UTC ISO）');
+  ok(Date.now() - Date.parse(rows[1].created_at) < 60000, '添加时间：未填则取导入时间');
+  ok(Date.now() - Date.parse(rows[2].created_at) < 60000, '添加时间：- 同样取导入时间');
 
   const links = sqlite
     .prepare('SELECT m.address, mr.rule_id FROM mailbox_rules mr JOIN mailboxes m ON m.id = mr.mailbox_id ORDER BY m.address, mr.rule_id')
