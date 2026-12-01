@@ -696,14 +696,14 @@ async function cfUpdateCatchAllRule(token, zoneId, workerName) {
 
 /* ---------------- 邮箱 ↔ 规则绑定（「全部邮箱」多选规则，用于查询码执行链） ---------------- */
 /* rule_ids 归一化：数组 → 去重正整数数组；未传（null）= 不改动 */
-/* 导入行的「添加时间」归一化：ISO 或 'YYYY-MM-DD HH:MM[:SS]'（无时区按 UTC）→ UTC ISO；空/-/非法 → null（调用方回退导入时间） */
+/* 导入行的「添加时间」归一化：ISO / 'YYYY-MM-DD HH:MM[:SS]' / 纯日期 'YYYY-MM-DD'（仅日期按当天 00:00 UTC）→ UTC ISO；空/-/非法 → null（调用方回退导入时间） */
 function normalizeCreatedAt(v) {
   const s = String(v == null ? '' : v).trim();
   if (!s || s === '-') return null;
-  const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?(\.\d{1,3})?(Z|[+-]\d{2}:?\d{2})?$/);
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2})?(\.\d{1,3})?(Z|[+-]\d{2}:?\d{2})?)?$/);
   if (!m) return null;
   const off = m[5] ? m[5].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2') : 'Z'; // +0800 → +08:00
-  const iso = m[1] + 'T' + m[2] + (m[3] || ':00') + (m[4] || '.000') + off;
+  const iso = m[1] + 'T' + (m[2] || '00:00') + (m[3] || ':00') + (m[4] || '.000') + off;
   const t = Date.parse(iso);
   return isNaN(t) ? null : new Date(t).toISOString();
 }

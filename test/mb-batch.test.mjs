@@ -188,6 +188,16 @@ async function main() {
     '规则绑定：行内覆盖 / 缺省用全局 / 明确空数组不绑定'
   );
 
+  // 仅日期的添加时间：按当天 00:00 UTC 保留
+  const b2 = await call(worker, env, '/api/mailboxes', {
+    method: 'POST',
+    headers: H(cookie),
+    body: { items: [{ address: 'd1@ex.com', query_code: 'CODE999999', created_at: '2021-03-04' }] },
+  });
+  eq(b2.body.added, 1, '仅日期批量添加成功');
+  const t2 = sqlite.prepare("SELECT created_at FROM mailboxes WHERE address='d1@ex.com'").get().created_at;
+  eq(t2, '2021-03-04T00:00:00.000Z', '仅日期 2021-03-04 → 按当天 00:00 UTC 保留');
+
   console.log('通过 ' + passed + ' 项断言' + (failures.length ? '，失败 ' + failures.length + ' 项' : '，全部通过 ✅'));
   if (failures.length) process.exit(1);
 }
