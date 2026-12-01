@@ -1851,6 +1851,7 @@ async function loadSettings(){
     $('set-recvapi').classList.toggle('on', !!recvOn);
     updateRecvApiSwitch();
     $('set-apikey').value = (d.recvApi && d.recvApi.key) || '';
+    updateKrLink();
     S.cfConfigured = !!(d.cf && d.cf.configured);
     S.cfToken = (d.cf && d.cf.token) || '';
     S.cfMasked = (d.cf && d.cf.masked) || '';
@@ -1903,6 +1904,22 @@ function updateRecvApiSwitch(){
   $('set-recvapi-text').style.color = on ? '#00a854' : '#86909c';
 }
 
+/* 「全收件设置」查看页链接：https://本页面域名/?key=*** 点击新页面打开；key 未设置时置灰不可点 */
+function updateKrLink(){
+  var key = $('set-apikey').value.trim();
+  var a = $('kr-link');
+  if (key) {
+    var url = location.origin + '/?key=' + key;
+    a.textContent = url;
+    a.href = url;
+    a.removeAttribute('data-empty');
+  } else {
+    a.textContent = location.origin + '/?key=***设置收码 API key）';
+    a.href = '#';
+    a.setAttribute('data-empty', '1');
+  }
+}
+
 // 收码 API 开关：点击即时保存（乐观更新，失败回滚）；首次开启自动生成 key
 async function toggleRecvApi(){
   var el = $('set-recvapi');
@@ -1914,6 +1931,7 @@ async function toggleRecvApi(){
   try {
     var r = await api('/api/settings', { method: 'POST', body: { recvApiEnabled: target ? '1' : '0' } });
     if (r && r.recvApi) $('set-apikey').value = r.recvApi.key || '';
+    updateKrLink();
     toast(target ? '收码 API 已开启，30 条收码路由生效' : '收码 API 已关闭，收码路由一律 401');
   } catch (e) {
     el.classList.toggle('on', target !== 1);
@@ -1927,6 +1945,7 @@ async function saveRecvApiKey(){
   try {
     var r = await api('/api/settings', { method: 'POST', body: { apiKey: $('set-apikey').value.trim() } });
     if (r && r.recvApi) $('set-apikey').value = r.recvApi.key || '';
+    updateKrLink();
     toast('收码 API key 已保存');
   } catch (e) {}
 }
@@ -1938,6 +1957,7 @@ function genRecvApiKey(){
   var out = '';
   for (var i = 0; i < bytes.length; i++) out += chars[bytes[i] % chars.length];
   $('set-apikey').value = out;
+  updateKrLink();
   toast('已生成随机 key（字母+数字），点击「保存收码 API 设置」生效');
 }
 
@@ -2211,6 +2231,15 @@ function bind(){
   $('set-save-recvapi').addEventListener('click', saveRecvApiKey);
   $('set-apikey-gen').addEventListener('click', genRecvApiKey);
   $('set-apikey-copy').addEventListener('click', function(){ copyText($('set-apikey').value); toast('key 已复制'); });
+  $('kr-link-copy').addEventListener('click', function(){
+    var a = $('kr-link');
+    if (a.getAttribute('data-empty')) { toast('请先在下方设置收码 API key'); return; }
+    copyText(a.textContent);
+  });
+  $('kr-link').addEventListener('click', function(e){
+    if (this.getAttribute('data-empty')) { e.preventDefault(); toast('请先在下方设置收码 API key'); }
+  });
+  $('set-apikey').addEventListener('input', updateKrLink);
   /* 收码规则（系统设置卡片） */
   $('kr-add').addEventListener('click', openKrSetting);
   $('kr-modal-save').addEventListener('click', saveKeyRule);
