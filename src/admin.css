@@ -103,7 +103,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 
 /* ===== 按钮 ===== */
 .btn {
-  height: 32px; padding: 0 18px; border-radius: 6px; border: 1px solid transparent; cursor: pointer;
+  height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid transparent; cursor: pointer;
   font-size: 14px; transition: all .15s; background: #fff; color: var(--text-2); white-space: nowrap;
 }
 .btn-primary { background: var(--primary); color: #fff; }
