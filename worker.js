@@ -1423,7 +1423,11 @@ async function handleApi(request, env, url) {
     const id = parseInt(path.split('/')[3], 10);
     const mail = await db.prepare('SELECT * FROM emails WHERE id = ?').bind(id).first();
     if (!mail) return json({ error: '邮件不存在' }, 404);
-    return json(mail);
+    // body_clean：纯文本视图专用，与公开查询页同一条清洗链（HTML→纯文本，<a> 展开为「文字（URL）」、
+    // 裸链接补中文（），与屏蔽清单/查询页看到的文本一致，便于照抄屏蔽标记）
+    const out = { ...mail };
+    out.body_clean = mail.body_html || mail.body_text ? wrapLinks(toCleanText(mail)) : '';
+    return json(out);
   }
 
   if (path === '/api/emails' && method === 'DELETE') {

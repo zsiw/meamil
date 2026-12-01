@@ -1230,7 +1230,8 @@ function renderMailView(){
   if (S.viewMode === 'raw') {
     body = '<pre style="' + pre + '">' + esc(m.raw_src || '(无原邮件数据)') + '</pre>';
   } else if (S.viewMode === 'text') {
-    var txt = (m.body_text || '').replace(/\r?\n/g, ' ').replace(/ +/g, ' ').trim();
+    // 纯文本：优先服务端清洗链 body_clean（链接展开为「文字（URL）」/裸链接包中文（），与查询页一致）
+    var txt = (m.body_clean || m.body_text || '').replace(/\r?\n/g, ' ').replace(/ +/g, ' ').trim();
     body = '<style>.content-output{font-size:15px;font-weight:500;font-family:"Microsoft YaHei Bold","Microsoft YaHei",sans-serif;word-wrap:break-word;white-space:pre-wrap;margin:0}</style><div class="content-output">' + esc(txt || '(无纯文本内容)') + '</div>';
   } else {
     body = m.body_html || (m.body_text ? '<pre style="' + pre + '">' + esc(m.body_text) + '</pre>' : '');
