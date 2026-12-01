@@ -8,6 +8,8 @@
  *   4. 显示设置：搜索范围 / 显示数量 / 纯文本行格式「日期时间 | 发件地址 -> 收件地址 | 正文」/
  *      屏蔽清单 / 显示字符数 / HTML 显示方式
  *   5. CRUD 校验：重名、至少填一项、status 快速切换、删除
+ *   6. GET /api/test/delete（mymail-api 兼容删除，用法保持不变）：多发件人 / 多收件人 /
+ *      时间段 / 组合条件 / 无条件 400 / 鉴权 fail-closed
  *
  * 零依赖（仅用 Node 内置 node:sqlite），退出码 0 = 通过。
  */
@@ -283,6 +285,40 @@ r = await call('/api/keyRules/' + id1, { method: 'PUT', headers: { cookie }, bod
 eq(r.status, 200, 'K2 正常改名');
 r = await call('/api/keyRules', { headers: { cookie } });
 ok((r.body.items || []).some((x) => x.name === '新名字'), 'K3 列表可见新名字');
+
+/* --- L. GET /api/test/delete（mymail-api 兼容删除，用法保持不变） --- */
+const reseedMails = () => {
+  sqlite.prepare('DELETE FROM emails').run();
+  insMail.run('demo@example.com', 'Shop', 'shop@example.com', 'demo@example.com', 'Your order', 'code 111111', '', 'Your code is 111111', 'raw1', '2026-01-02T10:00:00.000Z');
+  insMail.run('demo@example.com', 'GitHub', 'noreply@github.com', 'demo@example.com', '[GitHub] Please verify', 'code 123456', '<p>Your code is <b>123456</b></p>', 'Your code is 123456', 'raw2', '2026-01-02T11:00:00.000Z');
+  insMail.run('demo@example.com', 'GitHub', 'noreply@github.com', 'other@example.com', 'Login alert', 'code intro', '', 'code intro tail', 'raw3', '2026-01-02T12:00:00.000Z');
+};
+// 无任何条件 → 400（防误删全库）
+r = await withKey('GET', '/api/test/delete');
+eq(r.status, 200, 'L1 无条件走 envelope');
+ok(r.body && r.body.code === 400, 'L2 无条件 400 信封');
+// 删除多个发件人（逗号分隔）
+reseedMails();
+r = await withKey('GET', '/api/test/delete?sendEmail=' + encodeURIComponent('shop@example.com,noreply@github.com'));
+eq(r.body.data.count, 3, 'L3 sendEmail 逗号分隔多发件人');
+// 删除多个收件人（逗号分隔）
+reseedMails();
+r = await withKey('GET', '/api/test/delete?toEmail=' + encodeURIComponent('demo@example.com,other@example.com'));
+eq(r.body.data.count, 3, 'L4 toEmail 逗号分隔多收件人');
+reseedMails();
+r = await withKey('GET', '/api/test/delete?toEmail=' + encodeURIComponent('other@example.com'));
+eq(r.body.data.count, 1, 'L5 地址精确匹配只删命中的 1 封');
+// 删除时间段内所有邮件（纯日期含当天）
+reseedMails();
+r = await withKey('GET', '/api/test/delete?startTime=2026-01-02&endTime=2026-01-02');
+eq(r.body.data.count, 3, 'L6 startTime/endTime 纯日期含当天');
+// 时间段 + 发件人组合
+reseedMails();
+r = await withKey('GET', '/api/test/delete?startTime=' + encodeURIComponent('2026-01-02T11:00:00') + '&sendEmail=noreply%40github.com');
+eq(r.body.data.count, 2, 'L7 时间段 + 发件人组合（AND）');
+// 鉴权 fail-closed
+r = await call('/api/test/delete?toEmail=' + encodeURIComponent('other@example.com'), { headers: { 'x-admin-auth': 'wrong' } });
+ok(r.body && r.body.code === 401, 'L8 key 错误 401 信封');
 
 /* ---------------- 汇总 ---------------- */
 if (failures.length) {

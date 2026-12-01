@@ -365,7 +365,7 @@
               <div class="switch-row">
                 <div>
                   <div class="switch-label">开启收码 API</div>
-                  <div class="hint" style="margin:2px 0 0">开启后对外提供 29 条收码路由（4 种收码方言），供注册机 / 脚本自动取码；关闭后所有收码路由一律 401。</div>
+                  <div class="hint" style="margin:2px 0 0">开启后对外提供 30 条收码路由（4 种收码方言），供注册机 / 脚本自动取码；关闭后所有收码路由一律 401。</div>
                 </div>
                 <div class="radio-line" style="gap:10px">
                   <div class="switch" id="set-recvapi" title="点击切换"><div class="knob"></div></div>
@@ -387,7 +387,7 @@
           <div class="panel">
             <div class="panel-head">收码规则（key 接码入口显示）</div>
             <div class="panel-body">
-              <div class="hint" style="margin:0 0 10px">作用于 key 接码入口（根路径带收码凭据访问）：配置后入口按规则显示最新匹配邮件，全部启用规则依次显示；带 <b>&amp;rule=规则名称</b> 只看指定一条；<b>没有启用中的规则时入口保持原「全部接码」输出</b>。纯文本显示格式：日期时间 | 发件地址 -&gt; 收件地址 | 正文（字体大小不变）。</div>
+              <div class="hint" style="margin:0 0 10px">仅作用于 key 接码入口的查看页面（根路径带收码凭据访问）：<b>勾选的规则</b>按添加顺序依次显示最新匹配邮件（可勾选多条，规则设置与「规则管理」一致）；带 <b>&amp;rule=规则名称</b> 只看指定一条；<b>不勾选任何规则时查看页保持原「全部接码」输出</b>，其余收码 API 功能一律不变。纯文本显示格式：日期时间 | 发件地址 -&gt; 收件地址 | 正文（字体大小不变）。</div>
               <div class="toolbar" style="padding:0">
                 <button class="btn btn-primary" id="kr-add">＋ 添加规则</button>
                 <div class="grow"></div>
@@ -402,7 +402,7 @@
                       <th>收件人</th>
                       <th>正文</th>
                       <th class="col-c">显示</th>
-                      <th class="col-c">状态</th>
+                      <th class="col-c" title="勾选 = 显示在 key 接码入口查看页">选择</th>
                       <th class="col-r">操作</th>
                     </tr>
                   </thead>
@@ -799,7 +799,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.77925dd7.js"></script>
+<script src="/assets/admin.f5353f7d.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

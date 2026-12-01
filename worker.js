@@ -26,7 +26,7 @@ export default {
       return json({ error: '缺少 D1 绑定：请将数据库 meamil 绑定为变量名 db' }, 500);
     }
     const url = new URL(request.url);
-    // 收码 API 兼容层（29 条公开路由）：命中即处理；
+    // 收码 API 兼容层（30 条公开路由）：命中即处理；
     // GET /api/settings 与后台设置接口同名，不带 key 凭据时回落给 handleApi；
     // 根路径 GET / 带收码凭据（?key=*** 全库接码入口，mymail-api 风格纯文本），不带凭据仍是管理页
     if (recvIsApiPath(url.pathname) || (url.pathname === '/' && recvExtractKey(request, url))) {
@@ -2463,7 +2463,7 @@ async function renderQueryPage(db, code) {
  *
  * 与 mymail-api、dreamhunter2333/cloudflare_temp_email 等收码后端同构的公开 API，
  * 让 any-auto-register、turb-gpt-free-register、Tavily 注册机等脚本可以直接把本服务
- * 当收码后端。共 29 条路由绑定、4 种收码方言、5 种 api_key 传法，单点最深 5 重
+ * 当收码后端。共 30 条路由绑定、4 种收码方言、5 种 api_key 传法，单点最深 5 重
  * 路径别名（/mails 列表与 /mails/:id 详情）。全部路由共用一把 key（后台
  * 「收码 API」设置模块配置）+ 功能开关，鉴权一律 fail-closed。
  *
@@ -2484,10 +2484,13 @@ async function renderQueryPage(db, code) {
  * 方言 4 · 直取（1 条）：
  *   GET /telegram/getEmail/:token   邮件深链令牌（标准 HS256 JWT，claims：emailId）渲染 HTML/纯文本；
  *                                   或邮箱查询码（20 位）→ JSON 直取最近 20 封
- * key 全库明文检索与批量删除通道（6 条）：
+ * key 全库明文检索与批量删除通道（7 条）：
  *   GET    /search（+ /api、/admin 别名）  q 或 toEmail/sendEmail/sendName/subject/content
  *                                          + startTime/endTime，明文模糊检索全库
  *   DELETE /batchDelete（+ /api、/admin 别名）  ids 或同款检索条件批量删除
+ *   GET    /api/test/delete               mymail-api 兼容删除（用法保持不变）：
+ *                                          sendEmail/toEmail（逗号分隔多个，精确匹配）
+ *                                          + startTime/endTime（纯日期含当天），可组合；无条件 400
  *
  * 5 种 api_key 传法（全部路由一致）：
  *   Authorization: Bearer <key> / x-admin-auth: <key> / x-api-key: <key>
@@ -3188,6 +3191,54 @@ async function recvBatchDelete(ctx) {
   return recvOk({ count: count });
 }
 
+/* mymail-api 兼容删除接口（用法保持不变）：GET /api/test/delete?key=*** 多个，逗号分隔）、toEmail（收件人多个，逗号分隔）、
+   startTime/endTime（纯日期含当天 / 带时间原样），条件可任意组合（AND）；地址精确匹配（大小写不敏感）。
+   无任何条件直接 400（防误删全库）。返回 {code,message,data:{count}} 信封。 */
+function recvTimeBound(v, end) {
+  const s = String(v || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return end ? s + 'T23:59:59.999Z' : s + 'T00:00:00.000Z';
+  return s;
+}
+
+async function recvTestDelete(ctx) {
+  const deny = await recvGuard(ctx, 'envelope');
+  if (deny) return deny;
+  const p = recvQueryParams(ctx);
+  const conds = [];
+  const binds = [];
+  const addrList = (v) =>
+    String(v || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+  const senders = addrList(p.sendEmail);
+  const recips = addrList(p.toEmail);
+  if (senders.length) {
+    conds.push('LOWER(from_addr) IN (' + senders.map(() => '?').join(',') + ')');
+    for (const a of senders) binds.push(a);
+  }
+  if (recips.length) {
+    conds.push('LOWER(to_addr) IN (' + recips.map(() => '?').join(',') + ')');
+    for (const a of recips) binds.push(a);
+  }
+  if (p.startTime) {
+    conds.push('received_at >= ?');
+    binds.push(recvTimeBound(p.startTime, false));
+  }
+  if (p.endTime) {
+    conds.push('received_at <= ?');
+    binds.push(recvTimeBound(p.endTime, true));
+  }
+  if (!conds.length) {
+    return recvFail(400, '缺少删除条件：sendEmail / toEmail / startTime / endTime 至少填一个');
+  }
+  const where = ' WHERE ' + conds.join(' AND ');
+  const count = (await ctx.env.db.prepare('SELECT COUNT(*) AS c FROM emails' + where).bind(...binds).first()).c;
+  await ctx.env.db.prepare('DELETE FROM emails' + where).bind(...binds).run();
+  if (count) await logActivity(ctx.env.db, 'mail', '收码 API 删除邮件 ' + count + ' 封');
+  return recvOk({ count: count });
+}
+
 /* ---------------- 方言 4：直取（邮件深链令牌 / 邮箱查询码） ---------------- */
 
 function recvSetCache(resp) {
@@ -3221,7 +3272,7 @@ async function recvTelegramGetEmail(ctx) {
   return recvOk({ address: mb.address, count: rows.length, results: rows.map(recvMapMessage) });
 }
 
-/* ---------------- 路由表：29 条绑定（单点最深 5 重路径别名） ---------------- */
+/* ---------------- 路由表：30 条绑定（单点最深 5 重路径别名） ---------------- */
 
 const RECV_MAX_LIMIT = 50;
 
@@ -3251,13 +3302,15 @@ const RECV_ROUTES = [
   ['POST', '/public/genToken', recvGenToken],
   ['POST', '/public/emailList', recvEmailList],
   ['POST', '/public/addUser', recvAddUser],
-  // key 全库明文检索与批量删除通道（6 条）
+  // key 全库明文检索与批量删除通道（7 条）
   ['GET', '/search', recvSearch],
   ['GET', '/api/search', recvSearch],
   ['GET', '/admin/search', recvSearch],
   ['DELETE', '/batchDelete', recvBatchDelete],
   ['DELETE', '/api/batchDelete', recvBatchDelete],
   ['DELETE', '/admin/batchDelete', recvBatchDelete],
+  // mymail-api 兼容删除（1 条，用法与 mymail-api 保持不变）
+  ['GET', '/api/test/delete', recvTestDelete],
   // 方言 4：直取（1 条）
   ['GET', '/telegram/getEmail/:token', recvTelegramGetEmail],
 ];

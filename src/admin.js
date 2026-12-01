@@ -1694,31 +1694,24 @@ function renderKeyRules(items){
       '<td>' + esc(ruleVal(it.recipient)) + '</td>' +
       '<td>' + esc(ruleVal(it.body)) + '</td>' +
       '<td class="col-c">' + (it.show_mode === 'html' ? 'HTML' : '纯文本') + '</td>' +
-      '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td class="col-c"><input type="checkbox" class="checkbox kr-check" title="勾选 = 显示在 key 接码入口查看页" data-id="' + it.id + '"' + (it.status ? ' checked' : '') + '></td>' +
       '<td class="col-r"><div class="row-actions"><button class="act kr-edit" data-id="' + it.id + '">编辑</button><button class="act danger kr-del" data-id="' + it.id + '" title="删除该规则">删除</button></div></td>' +
       '</tr>';
   }
   $('kr-tbody').innerHTML = html;
 
-  var switches = document.querySelectorAll('#kr-tbody .switch');
+  var switches = document.querySelectorAll('#kr-tbody .kr-check');
   for (var s = 0; s < switches.length; s++) {
-    switches[s].addEventListener('click', async function(){
-      if (this.classList.contains('busy')) return;
+    switches[s].addEventListener('change', async function(){
       var el = this;
       var id = Number(el.getAttribute('data-id'));
-      var st = el.getAttribute('data-status') === '1' ? 0 : 1;
-      // 乐观更新：先翻开关（体感即时），失败再回滚
-      el.setAttribute('data-status', String(st));
-      el.classList.toggle('on', st === 1);
-      el.classList.add('busy');
+      var st = el.checked ? 1 : 0;
       try {
         await api('/api/keyRules/' + id, { method: 'PUT', body: { status: st } });
-        toast(st ? '收码规则已启用' : '收码规则已停用（入口不再显示该规则）');
+        toast(st ? '已勾选：该规则显示在 key 接码入口查看页' : '已取消勾选（查看页不再显示该规则）');
       } catch (e) {
-        el.setAttribute('data-status', st ? '0' : '1');
-        el.classList.toggle('on', st !== 1);
+        el.checked = !st;
       }
-      el.classList.remove('busy');
     });
   }
   var edits = document.querySelectorAll('#kr-tbody .kr-edit');
@@ -1942,7 +1935,7 @@ async function toggleRecvApi(){
   try {
     var r = await api('/api/settings', { method: 'POST', body: { recvApiEnabled: target ? '1' : '0' } });
     if (r && r.recvApi) $('set-apikey').value = r.recvApi.key || '';
-    toast(target ? '收码 API 已开启，29 条收码路由生效' : '收码 API 已关闭，收码路由一律 401');
+    toast(target ? '收码 API 已开启，30 条收码路由生效' : '收码 API 已关闭，收码路由一律 401');
   } catch (e) {
     el.classList.toggle('on', target !== 1);
     updateRecvApiSwitch();

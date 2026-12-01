@@ -2,7 +2,7 @@
  * 收码 API 兼容层测试（node --experimental-sqlite test/recv-api.test.mjs）
  *
  * 两部分：
- *   1. 静态审计：29 条路由 / 4 种收码方言分组 / 单点最深 5 重路径别名 / 5 种 api_key 传法
+ *   1. 静态审计：30 条路由 / 4 种收码方言分组 / 单点最深 5 重路径别名 / 5 种 api_key 传法
  *   2. 冒烟测试：node:sqlite 模拟 D1，真实跑 worker.fetch 走一遍全部方言
  *
  * 零依赖（仅用 Node 内置 node:sqlite），退出码 0 = 通过。
@@ -38,7 +38,7 @@ const entries = [...block.matchAll(/\[\s*'(GET|POST|DELETE)'\s*,\s*'([^']+)'\s*,
   handler: m[3],
 }));
 
-eq(entries.length, 29, '路由绑定总数 = 29 条');
+eq(entries.length, 30, '路由绑定总数 = 30 条');
 
 // 4 种收码方言 + 检索/删除通道的分组
 const families = { cfcompat: 0, messages: 0, public: 0, channel: 0, direct: 0 };
@@ -46,10 +46,10 @@ for (const e of entries) {
   if (/^\/(api\/|admin\/)?(new_address|mails|parsed_mails|settings|parsed_mail)/.test(e.path)) families.cfcompat++;
   else if (e.path.endsWith('/messages')) families.messages++;
   else if (e.path.startsWith('/public/')) families.public++;
-  else if (e.path.endsWith('/search') || e.path.endsWith('/batchDelete')) families.channel++;
+  else if (e.path.endsWith('/search') || e.path.endsWith('/batchDelete') || e.path.endsWith('/test/delete')) families.channel++;
   else if (e.path.startsWith('/telegram/')) families.direct++;
 }
-eq(families, { cfcompat: 15, messages: 4, public: 3, channel: 6, direct: 1 }, '方言分组 = 15/4/3/6/1');
+eq(families, { cfcompat: 15, messages: 4, public: 3, channel: 7, direct: 1 }, '方言分组 = 15/4/3/7/1');
 
 // 单点最深 5 重路径别名
 const byHandler = {};
