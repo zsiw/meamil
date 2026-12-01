@@ -385,29 +385,26 @@
             </div>
           </div>
           <div class="panel">
-            <div class="panel-head">收码规则（key 接码入口显示）</div>
+            <div class="panel-head">收码规则（key 接码入口查看页）</div>
             <div class="panel-body">
-              <div class="hint" style="margin:0 0 10px">仅作用于 key 接码入口的查看页面（根路径带收码凭据访问）：<b>勾选的规则</b>按添加顺序依次显示最新匹配邮件（可勾选多条，规则设置与「规则管理」一致）；带 <b>&amp;rule=规则名称</b> 只看指定一条；<b>不勾选任何规则时查看页保持原「全部接码」输出</b>，其余收码 API 功能一律不变。纯文本显示格式：日期时间 | 发件地址 -&gt; 收件地址 | 正文（字体大小不变）。</div>
-              <div class="toolbar" style="padding:0">
-                <button class="btn btn-primary" id="kr-add">＋ 添加规则</button>
-                <div class="grow"></div>
-                <span class="count"><b id="kr-total">0</b> 条规则</span>
+              <div class="hint" style="margin:0 0 10px">仅作用于 key 接码入口的查看页面（根路径带收码凭据访问）：<b>一条规则即可</b>——发件人 / 收件人 / 正文都支持多关键词（用 | 分隔，任一命中），屏蔽清单可设多个组合。停用或未设置时查看页保持原「全部接码」输出，其余收码 API 功能一律不变。纯文本显示格式：日期时间 | 发件地址 -&gt; 收件地址 | 正文（字体大小不变）。</div>
+              <div class="switch-row">
+                <div>
+                  <div class="switch-label">启用收码规则</div>
+                  <div class="hint" style="margin:2px 0 0">开启后查看页按规则显示最新匹配邮件；关闭后查看页为原「全部接码」输出。</div>
+                </div>
+                <div class="radio-line" style="gap:10px">
+                  <div class="switch" id="kr-toggle" title="点击切换"><div class="knob"></div></div>
+                  <span id="kr-toggle-text" style="font-weight:600;min-width:44px">已关闭</span>
+                </div>
               </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>规则名称</th>
-                      <th>发件人</th>
-                      <th>收件人</th>
-                      <th>正文</th>
-                      <th class="col-c">显示</th>
-                      <th class="col-c" title="勾选 = 显示在 key 接码入口查看页">选择</th>
-                      <th class="col-r">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody id="kr-tbody"></tbody>
-                </table>
+              <div class="settings-block">
+                <div class="settings-sub">规则内容</div>
+                <div class="hint" id="kr-summary" style="margin:0 0 10px">未设置规则（查看页为原「全部接码」输出）</div>
+                <div class="toolbar" style="padding:0">
+                  <button class="btn btn-primary" id="kr-add">设置规则</button>
+                  <button class="btn btn-danger" id="kr-delete" style="display:none">删除规则</button>
+                </div>
               </div>
             </div>
           </div>
@@ -655,15 +652,15 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
       </div>
       <div id="ru-single-wrap">
         <div class="ru-row"><span class="ru-lab">名称</span><input class="field" id="ru-name" placeholder="规则名称（必填，不可与已有重名）"></div>
-        <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="ru-sender" placeholder="匹配邮箱地址关键字"></div>
-        <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="ru-recipient" placeholder="匹配邮箱地址关键字"></div>
+        <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="ru-sender" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
+        <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="ru-recipient" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
         <div class="ru-row"><span class="ru-lab">正文</span><input class="field" id="ru-body" placeholder="多关键词用 | 分隔"></div>
         <div class="radio-line" style="margin-top:12px">
           <span>匹配方式</span>
           <label><input type="radio" name="ru-match" value="contains"> 包含</label>
           <label><input type="radio" name="ru-match" value="equal" checked> 等值</label>
         </div>
-        <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，正文多关键词用 | 分隔。</div>
+        <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/正文多关键词都用 | 分隔。</div>
         <div class="ru-row"><span class="ru-lab ru-lab-wide">搜索范围</span><input class="field" id="ru-search-scope" type="number" min="1" step="1" value="5"><span class="hint" style="margin:0">默认前 5 封最新收件</span></div>
         <div class="ru-row"><span class="ru-lab ru-lab-wide">显示数量</span><input class="field" id="ru-show-count" type="number" min="1" step="1" value="1"><span class="hint" style="margin:0">默认最新一封收邮件，HTML/纯文本都适用</span></div>
         <div class="radio-line" style="margin-top:12px">
@@ -712,18 +709,18 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 <div class="mask" id="mask-kr">
   <div class="modal">
     <button class="modal-close" title="关闭" onclick="closeMask('mask-kr')">×</button>
-    <h3 id="kr-modal-title">添加收码规则</h3>
+    <h3 id="kr-modal-title">设置收码规则</h3>
     <div class="modal-body">
       <div class="ru-row"><span class="ru-lab">名称</span><input class="field" id="kr-name" placeholder="规则名称（必填，不可与已有重名）"></div>
-      <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="kr-sender" placeholder="匹配邮箱地址关键字"></div>
-      <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="kr-recipient" placeholder="匹配邮箱地址关键字"></div>
+      <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="kr-sender" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
+      <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="kr-recipient" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
       <div class="ru-row"><span class="ru-lab">正文</span><input class="field" id="kr-body" placeholder="多关键词用 | 分隔"></div>
       <div class="radio-line" style="margin-top:12px">
         <span>匹配方式</span>
         <label><input type="radio" name="kr-match" value="contains"> 包含</label>
         <label><input type="radio" name="kr-match" value="equal" checked> 等值</label>
       </div>
-      <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，正文多关键词用 | 分隔。</div>
+      <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/正文多关键词都用 | 分隔。</div>
       <div class="ru-row"><span class="ru-lab ru-lab-wide">搜索范围</span><input class="field" id="kr-search-scope" type="number" min="1" step="1" value="5"><span class="hint" style="margin:0">默认前 5 封最新收件</span></div>
       <div class="ru-row"><span class="ru-lab ru-lab-wide">显示数量</span><input class="field" id="kr-show-count" type="number" min="1" step="1" value="1"><span class="hint" style="margin:0">默认最新一封收邮件，HTML/纯文本都适用</span></div>
       <div class="radio-line" style="margin-top:12px">
@@ -799,7 +796,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.f5353f7d.js"></script>
+<script src="/assets/admin.423277e7.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

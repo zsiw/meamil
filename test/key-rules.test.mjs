@@ -10,6 +10,7 @@
  *   5. CRUD 校验：重名、至少填一项、status 快速切换、删除
  *   6. GET /api/test/delete（mymail-api 兼容删除，用法保持不变）：多发件人 / 多收件人 /
  *      时间段 / 组合条件 / 无条件 400 / 鉴权 fail-closed
+ *   7. 发件人/收件人多关键词（| 分隔，条件内任一命中）
  *
  * 零依赖（仅用 Node 内置 node:sqlite），退出码 0 = 通过。
  */
@@ -319,6 +320,28 @@ eq(r.body.data.count, 2, 'L7 时间段 + 发件人组合（AND）');
 // 鉴权 fail-closed
 r = await call('/api/test/delete?toEmail=' + encodeURIComponent('other@example.com'), { headers: { 'x-admin-auth': 'wrong' } });
 ok(r.body && r.body.code === 401, 'L8 key 错误 401 信封');
+
+/* --- M. 发件人/收件人多关键词（| 分隔，条件内任一命中） --- */
+reseedMails();
+d = await call('/api/keyRules', { headers: { cookie } });
+for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
+r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '多关键词', sender: 'shop|github', match_type: 'contains', search_scope: 10, show_count: 5 } });
+eq(r.status, 200, 'M1 创建发件人多关键词规则');
+r = await withKey('GET', '/?key=' + KEY);
+t2 = pageText(r.body);
+ok(t2.includes('2026-01-02 10:00:00 | shop@example.com -> demo@example.com | ') && t2.includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'M2 发件人 | 多关键词任一命中');
+d = await call('/api/keyRules', { headers: { cookie } });
+for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
+r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '收件人多', recipient: 'demo|other', match_type: 'contains', search_scope: 10, show_count: 5 } });
+r = await withKey('GET', '/?key=' + KEY);
+t2 = pageText(r.body);
+ok(t2.includes('2026-01-02 10:00:00') && t2.includes('2026-01-02 12:00:00'), 'M3 收件人 | 多关键词任一命中');
+d = await call('/api/keyRules', { headers: { cookie } });
+for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
+r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '等值多', sender: 'shop|zzz', body: 'code', match_type: 'equal', search_scope: 10, show_count: 5 } });
+r = await withKey('GET', '/?key=' + KEY);
+t2 = pageText(r.body);
+ok(t2.includes('2026-01-02 10:00:00') && !t2.includes('2026-01-02 11:00:00') && !t2.includes('2026-01-02 12:00:00'), 'M4 等值 + 多关键词：命中 shop|zzz 且含 code 才通过');
 
 /* ---------------- 汇总 ---------------- */
 if (failures.length) {

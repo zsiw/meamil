@@ -2242,35 +2242,37 @@ function plainTextResponse(content, status) {
  * 纯文本结果整页就是 usms 页，含 HTML 块时才用居中打印页。
  */
 
-/* 单条件判定：关键字包含匹配（大小写不敏感）；正文多关键词 | 分隔，任一命中即该条件命中 */
-function ruleFieldHit(value, keyword) {
+/* 多关键词切分：| 分隔（发件人/收件人/正文通用），条件内为或 */
+function ruleKws(str) {
+  return String(str || '')
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/* 单条件判定：关键字包含匹配（大小写不敏感），多关键词任一命中即该条件命中 */
+function ruleFieldHit(value, keywords) {
   const v = String(value || '').toLowerCase();
-  const k = String(keyword || '').toLowerCase();
-  return !!k && v.indexOf(k) >= 0;
+  for (const kw of keywords) {
+    if (kw && v.indexOf(String(kw).toLowerCase()) >= 0) return true;
+  }
+  return false;
 }
 
 /* 匹配判定（match_type 决定三个条件的组合方式）：
    等值（equal）：发件人/收件人/正文 填了的条件全部命中才通过（“要一致才通过”）
    包含（contains）：填了的条件任一命中即通过（“只要一个是对的就通过”）
-   每个条件都是关键字包含匹配（发件人/收件人 = 邮箱地址关键字）；正文多关键词 | 为或 */
+   每个条件都是关键字包含匹配（发件人/收件人 = 邮箱地址关键字）；多关键词都用 | 分隔、条件内为或 */
 function ruleMatchMail(rule, mail, cleanOf) {
   const hits = [];
-  if (rule.sender) hits.push(ruleFieldHit(mail.from_addr, rule.sender));
-  if (rule.recipient) hits.push(ruleFieldHit(mail.to_addr, rule.recipient));
-  const kws = String(rule.body || '')
-    .split('|')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const senderKws = ruleKws(rule.sender);
+  if (senderKws.length) hits.push(ruleFieldHit(mail.from_addr, senderKws));
+  const recipKws = ruleKws(rule.recipient);
+  if (recipKws.length) hits.push(ruleFieldHit(mail.to_addr, recipKws));
+  const kws = ruleKws(rule.body);
   if (kws.length) {
     const text = cleanOf ? cleanOf(mail).lower : toCleanText(mail).toLowerCase();
-    let hit = false;
-    for (const kw of kws) {
-      if (text.indexOf(kw.toLowerCase()) >= 0) {
-        hit = true;
-        break;
-      }
-    }
-    hits.push(hit);
+    hits.push(ruleFieldHit(text, kws));
   }
   if (!hits.length) return false; // 至少填一项（入库校验已保证）
   return rule.match_type === 'equal' ? hits.every(Boolean) : hits.some(Boolean);

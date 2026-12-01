@@ -1667,61 +1667,43 @@ async function cfTest(){
   } catch (e) {}
 }
 
-/* ================= 收码规则（key 接码入口显示规则，系统设置卡片） ================= */
-var editingKrId = 0;
-var krIndex = {};
+/* ================= 收码规则（key 接码入口查看页；只设一条规则，发件人/收件人/正文多关键词 | 分隔、屏蔽清单可多组） ================= */
+var krRule = null; // 当前唯一的收码规则（null = 未设置）
 
 async function loadKeyRules(){
   try {
     var d = await api('/api/keyRules');
     var items = (d && d.items) || [];
-    krIndex = {};
-    for (var xi = 0; xi < items.length; xi++) krIndex[items[xi].id] = items[xi];
-    $('kr-total').textContent = items.length;
-    renderKeyRules(items);
+    krRule = items.length ? items[0] : null;
+    renderKrCard();
   } catch (e) {}
 }
 
-function renderKeyRules(items){
-  var html = '';
-  if (!items.length) html = '<tr><td colspan="7"><div class="empty">暂无收码规则（入口当前为原「全部接码」输出）</div></td></tr>';
-  for (var i = 0; i < items.length; i++) {
-    var it = items[i];
-    var mtTag = '<span class="tag ' + (it.match_type === 'equal' ? 'tag-off' : 'tag-ok') + '" style="margin-left:6px">' + (it.match_type === 'equal' ? '等值' : '包含') + '</span>';
-    html += '<tr>' +
-      '<td>' + esc(it.name) + mtTag + '</td>' +
-      '<td>' + esc(ruleVal(it.sender)) + '</td>' +
-      '<td>' + esc(ruleVal(it.recipient)) + '</td>' +
-      '<td>' + esc(ruleVal(it.body)) + '</td>' +
-      '<td class="col-c">' + (it.show_mode === 'html' ? 'HTML' : '纯文本') + '</td>' +
-      '<td class="col-c"><input type="checkbox" class="checkbox kr-check" title="勾选 = 显示在 key 接码入口查看页" data-id="' + it.id + '"' + (it.status ? ' checked' : '') + '></td>' +
-      '<td class="col-r"><div class="row-actions"><button class="act kr-edit" data-id="' + it.id + '">编辑</button><button class="act danger kr-del" data-id="' + it.id + '" title="删除该规则">删除</button></div></td>' +
-      '</tr>';
+function renderKrCard(){
+  var it = krRule;
+  $('kr-toggle').classList.toggle('on', !!(it && it.status));
+  $('kr-toggle-text').textContent = it && it.status ? '已开启' : '已关闭';
+  if (!it) {
+    $('kr-summary').textContent = '未设置规则（查看页为原「全部接码」输出）';
+    $('kr-delete').style.display = 'none';
+    return;
   }
-  $('kr-tbody').innerHTML = html;
-
-  var switches = document.querySelectorAll('#kr-tbody .kr-check');
-  for (var s = 0; s < switches.length; s++) {
-    switches[s].addEventListener('change', async function(){
-      var el = this;
-      var id = Number(el.getAttribute('data-id'));
-      var st = el.checked ? 1 : 0;
-      try {
-        await api('/api/keyRules/' + id, { method: 'PUT', body: { status: st } });
-        toast(st ? '已勾选：该规则显示在 key 接码入口查看页' : '已取消勾选（查看页不再显示该规则）');
-      } catch (e) {
-        el.checked = !st;
-      }
-    });
-  }
-  var edits = document.querySelectorAll('#kr-tbody .kr-edit');
-  for (var e2 = 0; e2 < edits.length; e2++) {
-    edits[e2].addEventListener('click', function(){ openKrEdit(Number(this.getAttribute('data-id'))); });
-  }
-  var dels = document.querySelectorAll('#kr-tbody .kr-del');
-  for (var d2 = 0; d2 < dels.length; d2++) {
-    dels[d2].addEventListener('click', function(){ deleteKeyRules([Number(this.getAttribute('data-id'))]); });
-  }
+  $('kr-delete').style.display = '';
+  var blk = [];
+  try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; }
+  var parts = [
+    '名称：' + it.name,
+    '发件人：' + ruleVal(it.sender),
+    '收件人：' + ruleVal(it.recipient),
+    '正文：' + ruleVal(it.body),
+    '匹配方式：' + (it.match_type === 'equal' ? '等值' : '包含'),
+    '搜索范围：最近 ' + it.search_scope + ' 封',
+    '显示数量：' + it.show_count + ' 封',
+    '显示方式：' + (it.show_mode === 'html' ? 'HTML' : '纯文本'),
+    '屏蔽清单：' + (blk.length ? blk.length + ' 组' : '无'),
+    '显示字符数：' + it.show_chars
+  ];
+  $('kr-summary').textContent = parts.join(' · ');
 }
 
 /* ---- 显示设置：屏蔽清单（开始/结尾组合，可多个） + 纯文本限定项联动（收码规则弹窗） ---- */
@@ -1772,47 +1754,26 @@ function updateKrShowMode(){
   $('kr-block-add').disabled = !plainOnly;
 }
 
-function openKrAdd(){
-  editingKrId = 0;
-  $('kr-modal-title').textContent = '添加收码规则';
-  $('kr-name').value = '';
-  $('kr-sender').value = '';
-  $('kr-recipient').value = '';
-  $('kr-body').value = '';
+function openKrSetting(){
+  var it = krRule;
+  $('kr-modal-title').textContent = it ? '编辑收码规则' : '设置收码规则';
+  $('kr-name').value = it ? (it.name || '') : '';
+  $('kr-sender').value = it ? (it.sender || '') : '';
+  $('kr-recipient').value = it ? (it.recipient || '') : '';
+  $('kr-body').value = it ? (it.body || '') : '';
   var mr = document.querySelectorAll('input[name="kr-match"]');
-  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === 'equal');
-  $('kr-search-scope').value = '5';
-  $('kr-show-count').value = '1';
-  $('kr-show-chars').value = '500';
+  var want = it && it.match_type === 'contains' ? 'contains' : 'equal';
+  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === want);
+  $('kr-search-scope').value = it && it.search_scope != null ? it.search_scope : 5;
+  $('kr-show-count').value = it && it.show_count != null ? it.show_count : 1;
+  $('kr-show-chars').value = it && it.show_chars != null ? it.show_chars : 500;
   var sm = document.querySelectorAll('input[name="kr-show-mode"]');
-  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === 'text');
-  renderKrBlockRows(null);
-  updateKrShowMode();
-  $('kr-status').checked = true;
-  openMask('mask-kr');
-}
-
-function openKrEdit(id){
-  var it = krIndex[id];
-  if (!it) return;
-  editingKrId = id;
-  $('kr-modal-title').textContent = '编辑收码规则';
-  $('kr-name').value = it.name || '';
-  $('kr-sender').value = it.sender || '';
-  $('kr-recipient').value = it.recipient || '';
-  $('kr-body').value = it.body || '';
-  var mr = document.querySelectorAll('input[name="kr-match"]');
-  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === (it.match_type === 'equal' ? 'equal' : 'contains'));
-  $('kr-search-scope').value = it.search_scope != null ? it.search_scope : 5;
-  $('kr-show-count').value = it.show_count != null ? it.show_count : 1;
-  $('kr-show-chars').value = it.show_chars != null ? it.show_chars : 500;
-  var sm = document.querySelectorAll('input[name="kr-show-mode"]');
-  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === (it.show_mode === 'html' ? 'html' : 'text'));
+  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === (it && it.show_mode === 'html' ? 'html' : 'text'));
   var blk = [];
-  try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; }
+  if (it) { try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; } }
   renderKrBlockRows(blk);
   updateKrShowMode();
-  $('kr-status').checked = !!it.status;
+  $('kr-status').checked = it ? !!it.status : true;
   openMask('mask-kr');
 }
 
@@ -1832,24 +1793,23 @@ async function saveKeyRule(){
   var block_list = getKrBlockList();
   var payload = { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status, search_scope: search_scope, show_count: show_count, show_mode: show_mode, block_list: block_list, show_chars: show_chars };
   try {
-    if (editingKrId) {
-      await api('/api/keyRules/' + editingKrId, { method: 'PUT', body: payload });
+    if (krRule) {
+      await api('/api/keyRules/' + krRule.id, { method: 'PUT', body: payload });
       toast('保存成功');
     } else {
       await api('/api/keyRules', { method: 'POST', body: payload });
-      toast('添加成功');
+      toast('设置成功');
     }
     closeMask('mask-kr');
     loadKeyRules();
   } catch (e) {}
 }
 
-async function deleteKeyRules(ids){
-  if (!ids || !ids.length) { toast('请先选择要删除的规则'); return; }
-  var one = ids.length === 1;
-  if (!(await askConfirm({ text: one ? '确定删除该收码规则？' : '确定删除选中的 ' + ids.length + ' 条收码规则？', okText: '删除' }))) return;
+async function deleteKeyRules(){
+  if (!krRule) return;
+  if (!(await askConfirm({ text: '确定删除该收码规则？删除后查看页恢复原「全部接码」输出。', okText: '删除' }))) return;
   try {
-    await api('/api/keyRules', { method: 'DELETE', body: { ids: ids } });
+    await api('/api/keyRules', { method: 'DELETE', body: { ids: [krRule.id] } });
     toast('删除成功');
     loadKeyRules();
   } catch (e) {}
@@ -2233,8 +2193,18 @@ function bind(){
   $('set-apikey-gen').addEventListener('click', genRecvApiKey);
   $('set-apikey-copy').addEventListener('click', function(){ copyText($('set-apikey').value); toast('key 已复制'); });
   /* 收码规则（系统设置卡片） */
-  $('kr-add').addEventListener('click', openKrAdd);
+  $('kr-add').addEventListener('click', openKrSetting);
   $('kr-modal-save').addEventListener('click', saveKeyRule);
+  $('kr-delete').addEventListener('click', deleteKeyRules);
+  $('kr-toggle').addEventListener('click', async function(){
+    if (!krRule) { toast('请先设置规则'); return; }
+    var st = krRule.status ? 0 : 1;
+    try {
+      await api('/api/keyRules/' + krRule.id, { method: 'PUT', body: { status: st } });
+      toast(st ? '收码规则已启用：查看页按规则显示' : '收码规则已停用：查看页恢复原「全部接码」输出');
+      loadKeyRules();
+    } catch (e) {}
+  });
   $('kr-block-add').addEventListener('click', function(){
     var wrap = $('kr-block-list');
     var tmp = document.createElement('div');
