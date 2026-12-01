@@ -416,7 +416,7 @@ function renderMailboxes(items){
     var code = it.query_code || '';
     html += '<tr>' +
       '<td><input type="checkbox" class="checkbox mb-check" data-id="' + it.id + '"' + checked + '></td>' +
-      '<td>' + esc(it.address) + '</td>' +
+      '<td><span class="cp-text" data-cp="' + esc(it.address) + '" title="点击复制邮箱地址">' + esc(it.address) + '</span></td>' +
       '<td class="col-c">' + (code ? '<a class="link-btn" style="font-family:monospace;font-size:12px" href="/' + esc(code) + '" target="_blank" title="点击打开查询页（规则执行链）">' + esc(code) + '</a><button class="link-btn cp-code" style="margin-left:4px" data-address="' + esc(it.address) + '" data-code="' + esc(code) + '" title="复制：邮箱---https://域名/查询码">📋</button>' : '<span style="color:#c9cdd4">—</span>') + '</td>' +
       '<td>' + mbRulesCellHtml(it) + '</td>' +
       '<td class="col-c">' + it.cnt + '</td>' +
@@ -462,6 +462,10 @@ function renderMailboxes(items){
       var code = this.getAttribute('data-code');
       copyText(addr + '---' + location.origin + '/' + code);
     });
+  }
+  var cpTxtMb = document.querySelectorAll('#mb-tbody .cp-text');
+  for (var ct1 = 0; ct1 < cpTxtMb.length; ct1++) {
+    cpTxtMb[ct1].addEventListener('click', function(){ copyText(this.getAttribute('data-cp')); });
   }
   var chips = document.querySelectorAll('#mb-tbody .rule-chip');
   for (var ch = 0; ch < chips.length; ch++) {
@@ -1438,7 +1442,7 @@ function renderDomainTable(){
     var tip = it.active ? '' : ' title="域名活动（解析托管到 Cloudflare）后才能开启"';
     html += '<tr>' +
       '<td><input type="checkbox" class="checkbox dm-check" data-id="' + it.id + '"' + (S.dmSel[it.id] ? ' checked' : '') + '></td>' +
-      '<td style="font-weight:600">' + esc(it.domain) + '</td>' +
+      '<td style="font-weight:600"><span class="cp-text" data-cp="' + esc(it.domain) + '" title="点击复制域名">' + esc(it.domain) + '</span></td>' +
       '<td>' + ns + '</td>' +
       '<td class="col-c">' + tag + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + dis + '" data-act="status" data-id="' + it.id + '"' + tip + '><div class="knob"></div></div></td>' +
@@ -1481,6 +1485,10 @@ function renderDomainTable(){
       el.classList.remove('busy');
       loadDomains();
     });
+  }
+  var cpTxtDm = document.querySelectorAll('#dm-tbody .cp-text');
+  for (var ct2 = 0; ct2 < cpTxtDm.length; ct2++) {
+    cpTxtDm[ct2].addEventListener('click', function(){ copyText(this.getAttribute('data-cp')); });
   }
   var dels = document.querySelectorAll('.dm-del');
   for (var e2 = 0; e2 < dels.length; e2++) {

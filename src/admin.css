@@ -133,6 +133,11 @@ input[type="radio"] { width: 15px; height: 15px; }
 }
 .captcha-refresh:hover { border-color: var(--primary); color: var(--primary); }
 
+/* ===== 点击复制文本（邮箱地址 / 域名） ===== */
+.cp-text { cursor: pointer; border-radius: 4px; padding: 1px 4px; margin-left: -4px; transition: all .15s; }
+.cp-text:hover { color: var(--primary); background: var(--primary-weak); box-shadow: 0 0 0 2px var(--primary-weak); }
+.cp-text:active { transform: scale(.96); background: var(--primary); color: #fff; }
+
 /* ===== 全局点击反馈：按下瞬间 颜色/文字翻转 + 边框发光，松手回弹 ===== */
 .btn:not(:disabled):active, .act:not(:disabled):active, .modal-close:active,
 .drawer-close:active, .rule-chip:active, .pg-item:not(:disabled):active {
