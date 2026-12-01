@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --experimental-sqlite test/recv-api.test.mjs && node --experimental-sqlite test/rules.test.mjs && node --experimental-sqlite test/rule-query.test.mjs && node --experimental-sqlite test/d1-param-limit.test.mjs && node --experimental-sqlite test/mb-batch.test.mjs"
+    "test": "node --experimental-sqlite test/recv-api.test.mjs && node --experimental-sqlite test/rules.test.mjs && node --experimental-sqlite test/rule-query.test.mjs && node --experimental-sqlite test/key-rules.test.mjs && node --experimental-sqlite test/d1-param-limit.test.mjs && node --experimental-sqlite test/mb-batch.test.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

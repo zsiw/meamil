@@ -286,7 +286,7 @@ function switchPage(page){
   if (page === 'emails') loadEmails();
   if (page === 'rules') loadRules();
   if (page === 'domains') loadDomains();
-  if (page === 'settings') loadSettings();
+  if (page === 'settings') { loadSettings(); loadKeyRules(); }
   // 记住当前页：刷新/直链不再跳回仪表盘
   if (history && history.replaceState) history.replaceState(null, '', '#' + page);
 }
@@ -1667,6 +1667,201 @@ async function cfTest(){
   } catch (e) {}
 }
 
+/* ================= 收码规则（key 接码入口显示规则，系统设置卡片） ================= */
+var editingKrId = 0;
+var krIndex = {};
+
+async function loadKeyRules(){
+  try {
+    var d = await api('/api/keyRules');
+    var items = (d && d.items) || [];
+    krIndex = {};
+    for (var xi = 0; xi < items.length; xi++) krIndex[items[xi].id] = items[xi];
+    $('kr-total').textContent = items.length;
+    renderKeyRules(items);
+  } catch (e) {}
+}
+
+function renderKeyRules(items){
+  var html = '';
+  if (!items.length) html = '<tr><td colspan="7"><div class="empty">暂无收码规则（入口当前为原「全部接码」输出）</div></td></tr>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var mtTag = '<span class="tag ' + (it.match_type === 'equal' ? 'tag-off' : 'tag-ok') + '" style="margin-left:6px">' + (it.match_type === 'equal' ? '等值' : '包含') + '</span>';
+    html += '<tr>' +
+      '<td>' + esc(it.name) + mtTag + '</td>' +
+      '<td>' + esc(ruleVal(it.sender)) + '</td>' +
+      '<td>' + esc(ruleVal(it.recipient)) + '</td>' +
+      '<td>' + esc(ruleVal(it.body)) + '</td>' +
+      '<td class="col-c">' + (it.show_mode === 'html' ? 'HTML' : '纯文本') + '</td>' +
+      '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act kr-edit" data-id="' + it.id + '">编辑</button><button class="act danger kr-del" data-id="' + it.id + '" title="删除该规则">删除</button></div></td>' +
+      '</tr>';
+  }
+  $('kr-tbody').innerHTML = html;
+
+  var switches = document.querySelectorAll('#kr-tbody .switch');
+  for (var s = 0; s < switches.length; s++) {
+    switches[s].addEventListener('click', async function(){
+      if (this.classList.contains('busy')) return;
+      var el = this;
+      var id = Number(el.getAttribute('data-id'));
+      var st = el.getAttribute('data-status') === '1' ? 0 : 1;
+      // 乐观更新：先翻开关（体感即时），失败再回滚
+      el.setAttribute('data-status', String(st));
+      el.classList.toggle('on', st === 1);
+      el.classList.add('busy');
+      try {
+        await api('/api/keyRules/' + id, { method: 'PUT', body: { status: st } });
+        toast(st ? '收码规则已启用' : '收码规则已停用（入口不再显示该规则）');
+      } catch (e) {
+        el.setAttribute('data-status', st ? '0' : '1');
+        el.classList.toggle('on', st !== 1);
+      }
+      el.classList.remove('busy');
+    });
+  }
+  var edits = document.querySelectorAll('#kr-tbody .kr-edit');
+  for (var e2 = 0; e2 < edits.length; e2++) {
+    edits[e2].addEventListener('click', function(){ openKrEdit(Number(this.getAttribute('data-id'))); });
+  }
+  var dels = document.querySelectorAll('#kr-tbody .kr-del');
+  for (var d2 = 0; d2 < dels.length; d2++) {
+    dels[d2].addEventListener('click', function(){ deleteKeyRules([Number(this.getAttribute('data-id'))]); });
+  }
+}
+
+/* ---- 显示设置：屏蔽清单（开始/结尾组合，可多个） + 纯文本限定项联动（收码规则弹窗） ---- */
+function krBlockRowHtml(){
+  return '<div class="ru-row kr-block-row">' +
+    '<span class="ru-lab">开始</span><input class="field kr-block-start" placeholder="开始文本">' +
+    '<span class="ru-lab">结尾</span><input class="field kr-block-end" placeholder="结束文本">' +
+    '<button class="act danger kr-block-del" type="button">删除</button></div>';
+}
+
+function renderKrBlockRows(list){
+  var wrap = $('kr-block-list');
+  if (!list || !list.length) list = [{ start: '', end: '' }];
+  var html = '';
+  for (var i = 0; i < list.length; i++) html += krBlockRowHtml();
+  wrap.innerHTML = html;
+  var rows = wrap.querySelectorAll('.kr-block-row');
+  for (var j = 0; j < rows.length; j++) {
+    rows[j].querySelector('.kr-block-start').value = list[j].start || '';
+    rows[j].querySelector('.kr-block-end').value = list[j].end || '';
+    rows[j].querySelector('.kr-block-del').addEventListener('click', function(){
+      var row = this.parentNode;
+      row.parentNode.removeChild(row);
+      if (!$('kr-block-list').querySelector('.kr-block-row')) renderKrBlockRows(null);
+    });
+  }
+}
+
+function getKrBlockList(){
+  var rows = $('kr-block-list').querySelectorAll('.kr-block-row');
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var s = rows[i].querySelector('.kr-block-start').value.trim();
+    var e = rows[i].querySelector('.kr-block-end').value.trim();
+    if (s || e) out.push({ start: s, end: e });
+  }
+  return out;
+}
+
+// 显示方式 = HTML 时，屏蔽清单/显示字符数（纯文本限定）不可用
+function updateKrShowMode(){
+  var sel = document.querySelector('input[name="kr-show-mode"]:checked');
+  var plainOnly = !sel || sel.value !== 'html';
+  var blk = $('kr-block-wrap');
+  var fields = blk.querySelectorAll('input, button');
+  for (var i = 0; i < fields.length; i++) fields[i].disabled = !plainOnly;
+  $('kr-show-chars').disabled = !plainOnly;
+  $('kr-block-add').disabled = !plainOnly;
+}
+
+function openKrAdd(){
+  editingKrId = 0;
+  $('kr-modal-title').textContent = '添加收码规则';
+  $('kr-name').value = '';
+  $('kr-sender').value = '';
+  $('kr-recipient').value = '';
+  $('kr-body').value = '';
+  var mr = document.querySelectorAll('input[name="kr-match"]');
+  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === 'equal');
+  $('kr-search-scope').value = '5';
+  $('kr-show-count').value = '1';
+  $('kr-show-chars').value = '500';
+  var sm = document.querySelectorAll('input[name="kr-show-mode"]');
+  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === 'text');
+  renderKrBlockRows(null);
+  updateKrShowMode();
+  $('kr-status').checked = true;
+  openMask('mask-kr');
+}
+
+function openKrEdit(id){
+  var it = krIndex[id];
+  if (!it) return;
+  editingKrId = id;
+  $('kr-modal-title').textContent = '编辑收码规则';
+  $('kr-name').value = it.name || '';
+  $('kr-sender').value = it.sender || '';
+  $('kr-recipient').value = it.recipient || '';
+  $('kr-body').value = it.body || '';
+  var mr = document.querySelectorAll('input[name="kr-match"]');
+  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === (it.match_type === 'equal' ? 'equal' : 'contains'));
+  $('kr-search-scope').value = it.search_scope != null ? it.search_scope : 5;
+  $('kr-show-count').value = it.show_count != null ? it.show_count : 1;
+  $('kr-show-chars').value = it.show_chars != null ? it.show_chars : 500;
+  var sm = document.querySelectorAll('input[name="kr-show-mode"]');
+  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === (it.show_mode === 'html' ? 'html' : 'text'));
+  var blk = [];
+  try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; }
+  renderKrBlockRows(blk);
+  updateKrShowMode();
+  $('kr-status').checked = !!it.status;
+  openMask('mask-kr');
+}
+
+async function saveKeyRule(){
+  var name = $('kr-name').value.trim();
+  var sender = $('kr-sender').value.trim();
+  var recipient = $('kr-recipient').value.trim();
+  var body = $('kr-body').value.trim();
+  var matchEl = document.querySelector('input[name="kr-match"]:checked');
+  var match_type = matchEl ? matchEl.value : 'contains';
+  var status = $('kr-status').checked ? 1 : 0;
+  var search_scope = parseInt($('kr-search-scope').value, 10) || 5;
+  var show_count = parseInt($('kr-show-count').value, 10) || 1;
+  var show_chars = parseInt($('kr-show-chars').value, 10) || 500;
+  var smEl = document.querySelector('input[name="kr-show-mode"]:checked');
+  var show_mode = smEl ? smEl.value : 'text';
+  var block_list = getKrBlockList();
+  var payload = { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status, search_scope: search_scope, show_count: show_count, show_mode: show_mode, block_list: block_list, show_chars: show_chars };
+  try {
+    if (editingKrId) {
+      await api('/api/keyRules/' + editingKrId, { method: 'PUT', body: payload });
+      toast('保存成功');
+    } else {
+      await api('/api/keyRules', { method: 'POST', body: payload });
+      toast('添加成功');
+    }
+    closeMask('mask-kr');
+    loadKeyRules();
+  } catch (e) {}
+}
+
+async function deleteKeyRules(ids){
+  if (!ids || !ids.length) { toast('请先选择要删除的规则'); return; }
+  var one = ids.length === 1;
+  if (!(await askConfirm({ text: one ? '确定删除该收码规则？' : '确定删除选中的 ' + ids.length + ' 条收码规则？', okText: '删除' }))) return;
+  try {
+    await api('/api/keyRules', { method: 'DELETE', body: { ids: ids } });
+    toast('删除成功');
+    loadKeyRules();
+  } catch (e) {}
+}
+
 /* ---------- 系统设置 ---------- */
 async function loadSettings(){
   try {
@@ -2044,6 +2239,23 @@ function bind(){
   $('set-save-recvapi').addEventListener('click', saveRecvApiKey);
   $('set-apikey-gen').addEventListener('click', genRecvApiKey);
   $('set-apikey-copy').addEventListener('click', function(){ copyText($('set-apikey').value); toast('key 已复制'); });
+  /* 收码规则（系统设置卡片） */
+  $('kr-add').addEventListener('click', openKrAdd);
+  $('kr-modal-save').addEventListener('click', saveKeyRule);
+  $('kr-block-add').addEventListener('click', function(){
+    var wrap = $('kr-block-list');
+    var tmp = document.createElement('div');
+    tmp.innerHTML = krBlockRowHtml();
+    var row = tmp.firstChild;
+    wrap.appendChild(row);
+    row.querySelector('.kr-block-del').addEventListener('click', function(){
+      var r = this.parentNode;
+      r.parentNode.removeChild(r);
+      if (!$('kr-block-list').querySelector('.kr-block-row')) renderKrBlockRows(null);
+    });
+  });
+  var ksmRadios = document.querySelectorAll('input[name="kr-show-mode"]');
+  for (var ksi = 0; ksi < ksmRadios.length; ksi++) ksmRadios[ksi].addEventListener('change', updateKrShowMode);
   // 浏览器前进/后退或手改 #hash 时切换页面
   window.addEventListener('hashchange', function(){
     var h = (location.hash || '').replace(/^#/, '');

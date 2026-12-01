@@ -282,6 +282,9 @@ async function initDB(db) {
       'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
     ),
     db.prepare(
+      'CREATE TABLE IF NOT EXISTS key_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
+    ),
+    db.prepare(
       'CREATE TABLE IF NOT EXISTS emails (id INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT, from_name TEXT, from_addr TEXT, to_addr TEXT, subject TEXT, preview TEXT, body_html TEXT, body_text TEXT, received_at TEXT)'
     ),
     db.prepare(
@@ -1412,6 +1415,72 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
+  /* 收码规则（/?key=xxx 显示规则；系统设置 → 收码规则 卡片管理，字段语义与规则管理一致） */
+  const KEY_RULE_COLS = 'id, name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars';
+  if (path === '/api/keyRules' && method === 'GET') {
+    const q = (url.searchParams.get('q') || '').toLowerCase().trim();
+    let sql = 'SELECT ' + KEY_RULE_COLS + ' FROM key_rules WHERE 1=1';
+    const binds = [];
+    if (q) {
+      sql += ' AND (LOWER(name) LIKE ? OR LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ?)';
+      const like = '%' + q + '%';
+      binds.push(like, like, like, like);
+    }
+    sql += ' ORDER BY id DESC';
+    const items = (await db.prepare(sql).bind(...binds).all()).results || [];
+    return json({ items });
+  }
+
+  if (path === '/api/keyRules' && method === 'POST') {
+    const body = await readBody(request);
+    const r = normalizeRule(body);
+    if (r.error) return json({ error: r.error }, 400);
+    const dup = await db.prepare('SELECT id FROM key_rules WHERE name = ?').bind(r.name).first();
+    if (dup) return json({ error: '规则名称已存在' }, 400);
+    await db
+      .prepare('INSERT INTO key_rules (name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
+      .run();
+    await logActivity(db, 'keyrule', '新增收码规则 ' + r.name);
+    return json({ ok: true });
+  }
+
+  if (path.startsWith('/api/keyRules/') && method === 'PUT') {
+    const id = parseInt(path.split('/')[3], 10);
+    const body = await readBody(request);
+    const old = await db.prepare('SELECT * FROM key_rules WHERE id = ?').bind(id).first();
+    if (!old) return json({ error: '规则不存在' }, 404);
+    // 仅传 status（卡片滑动开关）→ 只切状态，不校验/改写其它字段
+    if (body.status !== undefined && body.name === undefined && body.sender === undefined && body.recipient === undefined && body.body === undefined && body.match_type === undefined && body.search_scope === undefined && body.show_count === undefined && body.show_mode === undefined && body.block_list === undefined && body.show_chars === undefined) {
+      const st = body.status ? 1 : 0;
+      await db.prepare('UPDATE key_rules SET status = ? WHERE id = ?').bind(st, id).run();
+      await logActivity(db, 'keyrule', (st ? '启用' : '停用') + '收码规则 ' + old.name);
+      return json({ ok: true });
+    }
+    const r = normalizeRule(body, old);
+    if (r.error) return json({ error: r.error }, 400);
+    const dup = await db.prepare('SELECT id FROM key_rules WHERE name = ? AND id != ?').bind(r.name, id).first();
+    if (dup) return json({ error: '规则名称已存在' }, 400);
+    await db
+      .prepare('UPDATE key_rules SET name = ?, sender = ?, recipient = ?, body = ?, match_type = ?, status = ?, search_scope = ?, show_count = ?, show_mode = ?, block_list = ?, show_chars = ? WHERE id = ?')
+      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars, id)
+      .run();
+    await logActivity(db, 'keyrule', '修改收码规则 ' + r.name);
+    return json({ ok: true });
+  }
+
+  if (path === '/api/keyRules' && method === 'DELETE') {
+    const body = await readBody(request);
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
+    if (!ids.length) return json({ error: '请选择要删除的规则' }, 400);
+    for (const id of ids) {
+      const r = await db.prepare('SELECT name FROM key_rules WHERE id = ?').bind(id).first();
+      if (r) await logActivity(db, 'keyrule', '删除收码规则 ' + r.name);
+    }
+    await runInChunks(db, ids, (n) => 'DELETE FROM key_rules WHERE id IN (' + inPh(n) + ')');
+    return json({ ok: true });
+  }
+
   /* 全部邮件 */
   if (path === '/api/emails' && method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
@@ -2260,30 +2329,20 @@ function ruleTruncateChars(text, n) {
   return arr.length <= n ? String(text || '') : arr.slice(0, n).join('');
 }
 
-async function renderRuleQuery(db, mb) {
-  const tz = await getSetting(db, 'mailTime', 'original');
-  const bound =
-    (await db.prepare('SELECT r.* FROM mailbox_rules mr JOIN rules r ON r.id = mr.rule_id WHERE mr.mailbox_id = ? ORDER BY r.id ASC').bind(mb.id).all())
-      .results || [];
-  if (!bound.length) {
-    return htmlResponse('<div class="wrap"><div class="empty">暂无关联规则（在「全部邮箱」的添加/编辑里为该邮箱选择规则）</div></div>');
-  }
-  const rules = bound.filter((r) => r.status);
-  if (!rules.length) return htmlResponse('<div class="wrap"><div class="empty">暂无启用规则</div></div>');
+/* 「发件地址 -> 收件地址」取纯地址（<a@b> 取 a@b，去引号），与收码单行同一取法 */
+function ruleAddrPure(s) {
+  if (!s) return 'Unknown';
+  const m = String(s).match(/<([^>]+)>/);
+  return m ? m[1].trim() : String(s).replace(/["']/g, '').trim();
+}
+
+/* 规则链统一渲染（查询码页与 /?key=xxx 收码规则共用同一套样式）：
+   lineStyle = 'plain' → 纯文本行「时间 | 正文」（查询码页老样式）；
+   lineStyle = 'addr'  → 纯文本行「日期时间 | 发件地址 -> 收件地址 | 正文」（收码入口）。
+   rules 须已过滤启用状态；allRows 须为「最大搜索范围」前缀（同一排序，新→旧）。 */
+function renderRuleChain(rules, allRows, tz, lineStyle) {
   const parts = [];
   let htmlSeq = 0; // HTML 模式：全页第 1 封正文默认展开，其余默认折叠（点标题切换）
-  // ② 搜索范围：每条规则各自「最近 X 封收件」（钳制到 1..1000）。
-  //    所有规则查的是同一邮箱、同一排序的同一批邮件，只是 LIMIT 不同；
-  //    故一次性取「最大搜索范围」的前缀，循环内按各自范围内存切片，
-  //    把 N 条规则的 N 次 DB 往返合并为 1 次（排序确定且一致，结果与逐条 LIMIT 完全相同）。
-  const maxScope = rules.reduce((m, r) => Math.max(m, Math.max(1, Math.min(1000, parseInt(r.search_scope, 10) || 5))), 1);
-  const allRows =
-    (await db
-      .prepare(
-        'SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails WHERE to_addr = ? ORDER BY received_at DESC, id DESC LIMIT ?'
-      )
-      .bind(mb.address, maxScope)
-      .all()).results || [];
   // 按邮件缓存清洗结果：同一封在多条「正文」规则匹配 + 渲染里只清洗一次（htmlToText 约 12 次正则较贵），
   // 同时缓存小写正文供匹配复用。Map 随本次渲染回收，toCleanText 全局语义不变。
   const cleanCache = new Map();
@@ -2327,12 +2386,17 @@ async function renderRuleQuery(db, mb) {
         });
       }
     } else {
-      // 纯文本样式（复刻旧查询码页 usms.eu.cc 样式）：每封一行「时间戳 | 正文」，条目间空行分隔
+      // 纯文本样式（复刻旧查询码页 usms.eu.cc 样式）：条目间空行分隔；行首格式随 lineStyle
       const lines = [];
       for (const mail of shown) {
         let text = ruleApplyBlockList(cleanOf(mail).clean, blocks);
         text = wrapLinks(text).replace(/\s+/g, ' ').trim();
-        lines.push(fmtPubPlainTime(mail.received_at, tz) + ' | ' + ruleTruncateChars(text, chars));
+        const bodyOut = ruleTruncateChars(text, chars);
+        lines.push(
+          lineStyle === 'addr'
+            ? fmtPubPlainTime(mail.received_at, tz) + ' | ' + ruleAddrPure(mail.from_addr) + ' -> ' + ruleAddrPure(mail.to_addr) + ' | ' + bodyOut
+            : fmtPubPlainTime(mail.received_at, tz) + ' | ' + bodyOut
+        );
       }
       parts.push({ type: 'text', lines: lines });
     }
@@ -2360,6 +2424,31 @@ async function renderRuleQuery(db, mb) {
     else if (p.lines.length) inner += '<section><pre class="content-output">' + escapeHtml(p.lines.join('\n\n')) + '</pre></section>';
   }
   return htmlResponse('<div class="wrap">' + inner + '</div>');
+}
+
+/* 查询码页规则链：取该邮箱绑定的启用规则 + 该邮箱「最大搜索范围」前缀邮件，统一渲染。
+   搜索范围：每条规则各自「最近 X 封收件」（钳制到 1..1000）；所有规则查的是同一邮箱、
+   同一排序的同一批邮件，只是 LIMIT 不同；故一次性取最大范围前缀，循环内按各自范围内存切片，
+   把 N 条规则的 N 次 DB 往返合并为 1 次（排序确定且一致，结果与逐条 LIMIT 完全相同）。 */
+async function renderRuleQuery(db, mb) {
+  const tz = await getSetting(db, 'mailTime', 'original');
+  const bound =
+    (await db.prepare('SELECT r.* FROM mailbox_rules mr JOIN rules r ON r.id = mr.rule_id WHERE mr.mailbox_id = ? ORDER BY r.id ASC').bind(mb.id).all())
+      .results || [];
+  if (!bound.length) {
+    return htmlResponse('<div class="wrap"><div class="empty">暂无关联规则（在「全部邮箱」的添加/编辑里为该邮箱选择规则）</div></div>');
+  }
+  const rules = bound.filter((r) => r.status);
+  if (!rules.length) return htmlResponse('<div class="wrap"><div class="empty">暂无启用规则</div></div>');
+  const maxScope = rules.reduce((m, r) => Math.max(m, Math.max(1, Math.min(1000, parseInt(r.search_scope, 10) || 5))), 1);
+  const allRows =
+    (await db
+      .prepare(
+        'SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails WHERE to_addr = ? ORDER BY received_at DESC, id DESC LIMIT ?'
+      )
+      .bind(mb.address, maxScope)
+      .all()).results || [];
+  return renderRuleChain(rules, allRows, tz, 'plain');
 }
 
 /* 公开查询页（/<查询码>）：唯一查询码 query_code，统一走规则执行链渲染。
@@ -3023,10 +3112,34 @@ function recvPlainLine(row, tz) {
 /* 根路径全库接码入口（mymail-api 风格纯文本全收件）：
    GET /?key=*** 每封一行「时间 | 发件人 -> 收件人 | 主题 | 正文」，条目间空行分隔；
    同样支持 q/toEmail 等过滤与 limit/num/timeSort（与 /search 一致），只是不带条件也能拉。 */
+/* 收码显示规则（key_rules，系统设置 → 收码规则 卡片）：与查询码页同一套规则链（renderRuleChain），
+   区别：搜索范围取全库最近 X 封收件（不限邮箱）；纯文本行格式「日期时间 | 发件地址 -> 收件地址 | 正文」。 */
+async function recvKeyRulePage(db, rules) {
+  const tz = await getSetting(db, 'mailTime', 'original');
+  const maxScope = rules.reduce((m, r) => Math.max(m, Math.max(1, Math.min(1000, parseInt(r.search_scope, 10) || 5))), 1);
+  const allRows =
+    (await db
+      .prepare('SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails ORDER BY received_at DESC, id DESC LIMIT ?')
+      .bind(maxScope)
+      .all()).results || [];
+  return renderRuleChain(rules, allRows, tz, 'addr');
+}
+
+/* 收码规则分流（根路径入口专有）：&rule=规则名称 只跑指定一条（名称不存在/已停用 → 404）；
+   不带 rule 参数则全部启用规则按添加顺序依次执行（与查询码页同一套规则链）；
+   没有启用中的规则时保持原有「全部接码」输出不变（规则模式下不叠加 q/limit 等过滤参数）。 */
 async function recvCatchAll(ctx) {
   if (!ctx.enabled || !(await recvKeyOk(ctx.request, ctx.env, ctx.url))) {
     return recvFail(401, '暗号错误，无权访问');
   }
+  const ruleName = ctx.url.searchParams.get('rule') || '';
+  if (ruleName) {
+    const rule = await ctx.env.db.prepare('SELECT * FROM key_rules WHERE name = ?').bind(ruleName).first();
+    if (!rule || !rule.status) return plainTextResponse('规则不存在或已停用', 404);
+    return recvKeyRulePage(ctx.env.db, [rule]);
+  }
+  const rules = (await ctx.env.db.prepare('SELECT * FROM key_rules WHERE status = 1 ORDER BY id ASC').all()).results || [];
+  if (rules.length) return recvKeyRulePage(ctx.env.db, rules);
   const q = await recvQueryRows(ctx, recvQueryParams(ctx), false);
   if (q.error) return q.error;
   if (!q.rows.length) return recvPlainText(q.filtered ? '暂无相关邮件' : '没有匹配邮件');
