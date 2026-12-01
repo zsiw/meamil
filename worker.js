@@ -457,9 +457,8 @@ function maskToken(token) {
 async function msGraphSettings(db) {
   return {
     client_id: await getSetting(db, 'ms_client_id', ''),
-    tenant_id: await getSetting(db, 'ms_tenant_id', ''),
-    secret_masked: maskToken(await getSetting(db, 'ms_client_secret', '')),
-    secret_set: !!(await getSetting(db, 'ms_client_secret', '')),
+    refresh_token_masked: maskToken(await getSetting(db, 'ms_refresh_token', '')),
+    refresh_token_set: !!(await getSetting(db, 'ms_refresh_token', '')),
   };
 }
 
@@ -1631,30 +1630,22 @@ async function handleApi(request, env, url) {
         },
       });
     }
-    if (
-      body.msClientId !== undefined || body.msTenantId !== undefined ||
-      body.msClientSecret !== undefined || body.msClientSecretClear !== undefined
-    ) {
-      // 微软邮箱（Graph API）预留配置模块：只保存配置，不发起任何外部调用
+    if (body.msClientId !== undefined || body.msRefreshToken !== undefined || body.msRefreshTokenClear !== undefined) {
+      // 微软邮箱（Graph API）预留配置模块：公共 Client ID + 刷新令牌（免注册应用、无需客户端机密，租户走 common）；只保存配置，不发起任何外部调用
       if (body.msClientId !== undefined) {
         const v = String(body.msClientId || '').trim();
-        if (v && !/^[A-Za-z0-9-]{1,64}$/.test(v)) return json({ error: '应用(客户端) ID 格式不正确' }, 400);
+        if (v && !/^[A-Za-z0-9-]{1,64}$/.test(v)) return json({ error: '公共 Client ID 格式不正确' }, 400);
         await setSetting(db, 'ms_client_id', v);
       }
-      if (body.msTenantId !== undefined) {
-        const v = String(body.msTenantId || '').trim();
-        if (v && !/^[A-Za-z0-9.-]{1,64}$/.test(v)) return json({ error: '租户 ID 格式不正确' }, 400);
-        await setSetting(db, 'ms_tenant_id', v);
+      if (body.msRefreshToken !== undefined && String(body.msRefreshToken || '').trim() !== '') {
+        const v = String(body.msRefreshToken || '').trim();
+        if (v.length > 2048) return json({ error: '刷新令牌过长（最多 2048 字符）' }, 400);
+        await setSetting(db, 'ms_refresh_token', v);
+        await logActivity(db, 'system', '微软邮箱刷新令牌已更新（' + maskToken(v) + '）');
       }
-      if (body.msClientSecret !== undefined && String(body.msClientSecret || '').trim() !== '') {
-        const v = String(body.msClientSecret || '').trim();
-        if (v.length > 256) return json({ error: '客户端机密过长（最多 256 字符）' }, 400);
-        await setSetting(db, 'ms_client_secret', v);
-        await logActivity(db, 'system', '微软邮箱客户端机密已更新（' + maskToken(v) + '）');
-      }
-      if (body.msClientSecretClear === '1') {
-        await setSetting(db, 'ms_client_secret', '');
-        await logActivity(db, 'system', '微软邮箱客户端机密已清除');
+      if (body.msRefreshTokenClear === '1') {
+        await setSetting(db, 'ms_refresh_token', '');
+        await logActivity(db, 'system', '微软邮箱刷新令牌已清除');
       }
       return json({ ok: true, msGraph: await msGraphSettings(db) });
     }

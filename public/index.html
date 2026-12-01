@@ -430,17 +430,14 @@
           <div class="panel">
             <div class="panel-head">微软邮箱设置（Graph API）</div>
             <div class="panel-body">
-              <div class="hint" style="margin:0 0 10px">预留配置：Microsoft Graph API（Azure AD 应用注册）的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。建议应用权限：Mail.Read / Mail.ReadWrite / User.Read（委托或应用程序权限按需勾选）。</div>
+              <div class="hint" style="margin:0 0 10px">预留配置：Microsoft Graph API 对接微软邮箱的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。采用「<b>公共 Client ID + 刷新令牌</b>」免注册应用方案：不需要客户端机密，凭这两个值即可换取 Graph 访问令牌；租户固定走 common（个人与工作学校账号均可）。</div>
               <div class="settings-block">
                 <div class="settings-sub">应用凭据</div>
-                <div class="form-row">
-                  <input class="field" id="set-ms-client-id" placeholder="应用(客户端) ID（Application (client) ID）" autocomplete="off">
-                  <input class="field" id="set-ms-tenant-id" placeholder="租户 ID（Directory (tenant) ID，或 common / organizations）" autocomplete="off">
-                </div>
-                <input class="field" id="set-ms-client-secret" type="password" data-secret placeholder="客户端机密（Client Secret）" autocomplete="off">
-                <div class="hint">机密只保存在本站数据库，接口仅返回掩码回显；输入框留空保存 = 不修改，点「清除机密」删除。</div>
+                <input class="field" id="set-ms-client-id" placeholder="公共 Client ID（如 Microsoft Office：d3590ed6-52b3-4102-aeff-aad2292ab01c）" autocomplete="off">
+                <input class="field" id="set-ms-refresh" type="password" data-secret placeholder="刷新令牌（Refresh Token）" autocomplete="off">
+                <div class="hint">刷新令牌只保存在本站数据库，接口仅返回掩码回显；输入框留空保存 = 不修改，点「清除刷新令牌」删除。注意：刷新令牌每次使用都会轮换，接入功能后需自动保存最新值。</div>
                 <div style="display:flex;gap:10px">
-                  <button class="btn btn-danger" id="set-ms-clear" style="display:none">清除机密</button>
+                  <button class="btn btn-danger" id="set-ms-clear" style="display:none">清除刷新令牌</button>
                   <button class="btn btn-primary" id="set-ms-save" style="margin-left:auto">保存微软邮箱设置</button>
                 </div>
               </div>
@@ -849,7 +846,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.6174a1e4.js"></script>
+<script src="/assets/admin.982c0445.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){
