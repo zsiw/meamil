@@ -2105,6 +2105,19 @@ function htmlToText(html) {
   return s;
 }
 
+/* 邮件正文里的 <a> 统一强制新标签打开：iframe 里点链接不会把整页顶掉；
+   配合 sandbox="allow-popups allow-popups-to-escape-sandbox"（仍禁脚本/表单/下载）。
+   页内锚点（#）与 javascript: 链接不动。 */
+function forceBlankLinks(html) {
+  return String(html || '').replace(/<a\b([^>]*)>/gi, function (m, attrs) {
+    const hm = attrs.match(/\bhref\s*=\s*(["'])([\s\S]*?)\1/i);
+    const href = hm ? hm[2].trim() : '';
+    if (!href || href.charAt(0) === '#' || /^javascript:/i.test(href)) return m;
+    const out = attrs.replace(/\s*\btarget\s*=\s*(["'])[\s\S]*?\1/i, '');
+    return '<a' + out + ' target="_blank" rel="noopener noreferrer">';
+  });
+}
+
 // 取干净正文：HTML 正文优先（htmlToText 能解实体、把 <a> 保留成「文本（URL）」），否则纯文本（解实体）
 function toCleanText(mail) {
   if (mail.body_html) return htmlToText(mail.body_html);
@@ -2309,7 +2322,7 @@ async function renderRuleQuery(db, mb) {
             '<summary class="head"><h1>' + escapeHtml(mail.subject || '(无主题)') + '</h1>' +
             '<div class="sub">发件人：' + escapeHtml(mail.from_name ? mail.from_name + ' <' + mail.from_addr + '>' : mail.from_addr) +
             '　收件人：' + escapeHtml(mail.to_addr) + '　时间：' + fmtPubPlainTime(mail.received_at, tz) + '</div></summary>' +
-            '<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(html) + '"></iframe>' +
+            '<iframe class="frame" sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="' + escapeHtml(forceBlankLinks(html)) + '"></iframe>' +
             '</details>',
         });
       }
@@ -3080,9 +3093,9 @@ async function recvTelegramGetEmail(ctx) {
     const row = await db.prepare('SELECT * FROM emails WHERE id = ?').bind(Number(payload.emailId)).first();
     if (!row) return recvSetCache(plainTextResponse('The email does not exist'));
     if (row.body_html) {
-      // 与公开查信页同款沙箱 iframe 渲染，禁止邮件内脚本执行（防 XSS）
+      // 与公开查信页同款沙箱 iframe 渲染，禁止邮件内脚本执行（防 XSS）；允许新标签打开链接
       return recvSetCache(
-        htmlResponse('<iframe class="frame" sandbox="" srcdoc="' + escapeHtml(row.body_html) + '"></iframe>')
+        htmlResponse('<iframe class="frame" sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="' + escapeHtml(forceBlankLinks(row.body_html)) + '"></iframe>')
       );
     }
     return recvSetCache(plainTextResponse(row.body_text || ''));

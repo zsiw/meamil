@@ -1314,6 +1314,17 @@ async function viewMail(id){
   } catch (e) {}
 }
 
+/* 邮件正文 <a> 统一新标签打开（与 worker.js forceBlankLinks 同款），配合 iframe 放开弹新标签 */
+function forceBlankLinks(html){
+  return String(html || '').replace(/<a\b([^>]*)>/gi, function(m, attrs){
+    var hm = attrs.match(/\bhref\s*=\s*(["'])([\s\S]*?)\1/i);
+    var href = hm ? hm[2].trim() : '';
+    if (!href || href.charAt(0) === '#' || /^javascript:/i.test(href)) return m;
+    var out = attrs.replace(/\s*\btarget\s*=\s*(["'])[\s\S]*?\1/i, '');
+    return '<a' + out + ' target="_blank" rel="noopener noreferrer">';
+  });
+}
+
 function renderMailView(){
   var m = S.viewMail || {};
   $('view-title').textContent = m.subject || '(无主题)';
@@ -1327,14 +1338,14 @@ function renderMailView(){
     var txt = (m.body_clean || m.body_text || '').replace(/\r?\n/g, ' ').replace(/ +/g, ' ').trim();
     body = '<style>.content-output{font-size:15px;font-weight:500;font-family:"Microsoft YaHei Bold","Microsoft YaHei",sans-serif;word-wrap:break-word;white-space:pre-wrap;margin:0}</style><div class="content-output">' + esc(txt || '(无纯文本内容)') + '</div>';
   } else {
-    body = m.body_html || (m.body_text ? '<pre style="' + pre + '">' + esc(m.body_text) + '</pre>' : '');
+    body = m.body_html ? forceBlankLinks(m.body_html) : (m.body_text ? '<pre style="' + pre + '">' + esc(m.body_text) + '</pre>' : '');
     if (!body) body = '<pre style="' + pre + '">' + esc(m.raw_src || '(正文为空)') + '</pre>';
   }
   // 每次重建 iframe：隐藏弹窗里的旧 iframe 二次写入 srcdoc 会渲染空白
   var old = $('view-frame');
   var f = document.createElement('iframe');
   f.id = 'view-frame';
-  f.setAttribute('sandbox', '');
+  f.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
   f.setAttribute('style', 'width:100%;height:420px;border:1px solid #eef0f3;border-radius:8px;background:#fff');
   old.parentNode.replaceChild(f, old);
   f.srcdoc = body;

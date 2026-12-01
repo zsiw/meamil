@@ -150,7 +150,7 @@ insMail.run(
   'demo@example.com',
   '[GitHub] Please verify your email',
   'code 123456',
-  '<p>Your code is <b>123456</b></p>',
+  '<p>Your code is <b>123456</b></p><p><a href="https://github.com">GitHub</a></p>',
   'Your code is 123456',
   'From: GitHub <noreply@github.com>\r\nMessage-ID: <abc@example.com>\r\n\r\nYour code is 123456',
   '2026-01-02T10:00:00.000Z'
@@ -344,7 +344,13 @@ ok(typeof r.body === 'string' && r.body.indexOf('Access denied') > 0, '伪造令
 r = await call('/search?q=123456&key=' + KEY);
 const htmlLinkToken = r.body.data.results[0].link.split('/telegram/getEmail/')[1];
 r = await call('/telegram/getEmail/' + htmlLinkToken);
-ok(typeof r.body === 'string' && r.body.indexOf('sandbox=""') > 0, 'HTML 正文深链 → 沙箱 iframe 渲染');
+ok(
+  typeof r.body === 'string' &&
+    r.body.indexOf('sandbox="allow-popups allow-popups-to-escape-sandbox"') > 0 &&
+    r.body.indexOf('allow-scripts') === -1,
+  'HTML 正文深链 → 沙箱 iframe 渲染（禁脚本，仅放开新标签打开链接）'
+);
+ok(typeof r.body === 'string' && r.body.indexOf('target=&quot;_blank&quot;') > 0, '邮件内链接强制新标签打开（srcdoc 内引号已转义）');
 ok(typeof r.body === 'string' && r.body.indexOf('<p>Your code') === -1, '邮件 HTML 不裸拼进页面（已转义进 srcdoc）');
 r = await call('/telegram/getEmail/TESTCODE1234567890AB');
 eq(r.body.code, 200, '查询码直取');
