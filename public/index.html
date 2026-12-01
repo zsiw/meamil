@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.c2688cea.css">
+<link rel="stylesheet" href="/assets/admin.419aa645.css">
 </head>
 <body>
 
@@ -398,15 +398,21 @@
               </div>
               <div class="settings-block">
                 <div class="settings-sub">显示设置</div>
-                <div class="ru-row">
-                  <span class="ru-lab ru-lab-wide">搜索范围</span>
-                  <input class="field" id="kr-search-scope" type="number" min="1" step="1" value="5">
-                  <span class="hint" style="margin:0">默认前 5 封最新收件</span>
-                </div>
-                <div class="ru-row">
-                  <span class="ru-lab ru-lab-wide">显示数量</span>
-                  <input class="field" id="kr-show-count" type="number" min="1" step="1" value="1">
-                  <span class="hint" style="margin:0">默认最新一封收邮件，HTML/纯文本都适用</span>
+                <div class="ru-duo">
+                  <div class="ru-duo-item">
+                    <div class="ru-row">
+                      <span class="ru-lab ru-lab-wide">搜索范围</span>
+                      <input class="field" id="kr-search-scope" type="number" min="1" step="1" value="5">
+                    </div>
+                    <div class="hint">默认前 5 封最新收件</div>
+                  </div>
+                  <div class="ru-duo-item">
+                    <div class="ru-row">
+                      <span class="ru-lab ru-lab-wide">显示数量</span>
+                      <input class="field" id="kr-show-count" type="number" min="1" step="1" value="1">
+                    </div>
+                    <div class="hint">默认最新一封收邮件，HTML/纯文本都适用</div>
+                  </div>
                 </div>
                 <div class="radio-line" style="margin-top:12px">
                   <span>显示方式</span>
@@ -670,8 +676,16 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
           <label><input type="radio" name="ru-match" value="equal" checked> 等值</label>
         </div>
         <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/正文多关键词都用 | 分隔。</div>
-        <div class="ru-row"><span class="ru-lab ru-lab-wide">搜索范围</span><input class="field" id="ru-search-scope" type="number" min="1" step="1" value="5"><span class="hint" style="margin:0">默认前 5 封最新收件</span></div>
-        <div class="ru-row"><span class="ru-lab ru-lab-wide">显示数量</span><input class="field" id="ru-show-count" type="number" min="1" step="1" value="1"><span class="hint" style="margin:0">默认最新一封收邮件，HTML/纯文本都适用</span></div>
+        <div class="ru-duo">
+          <div class="ru-duo-item">
+            <div class="ru-row"><span class="ru-lab ru-lab-wide">搜索范围</span><input class="field" id="ru-search-scope" type="number" min="1" step="1" value="5"></div>
+            <div class="hint">默认前 5 封最新收件</div>
+          </div>
+          <div class="ru-duo-item">
+            <div class="ru-row"><span class="ru-lab ru-lab-wide">显示数量</span><input class="field" id="ru-show-count" type="number" min="1" step="1" value="1"></div>
+            <div class="hint">默认最新一封收邮件，HTML/纯文本都适用</div>
+          </div>
+        </div>
         <div class="radio-line" style="margin-top:12px">
           <span>显示方式</span>
           <label><input type="radio" name="ru-show-mode" value="html"> HTML</label>

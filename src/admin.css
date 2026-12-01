@@ -429,15 +429,24 @@ td.col-r .act { justify-content: center; }
 
 /* ===== 规则弹窗：输入框前文字标签（名称 / 发件人 / 收件人 / 正文） ===== */
 .ru-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
-#ru-single-wrap .ru-row:first-child { margin-top: 0; }
+.ru-row:first-child { margin-top: 0; }
 .ru-lab { flex-shrink: 0; width: 52px; text-align: right; font-size: 13px; color: var(--text-2); }
-#ru-single-wrap .ru-row .field { flex: 1; min-width: 0; margin-top: 0; }
+/* 行内输入框：占满剩余宽度并去掉纵向边距，文字标签与输入框垂直居中对齐；
+   .modal .ru-row 提升特异性以抵消 .modal .field / .field + .field 的 12px 堆叠顶距
+   （那组间距只用于上下堆叠场景）。
+   规则弹窗（mask-ru）与收码规则弹窗（mask-kr）共用本节样式，两窗行内对齐保持一致。 */
+.ru-row .field, .modal .ru-row .field { flex: 1; min-width: 0; margin-top: 0; }
 /* 显示设置行：数字输入框定宽，说明文字占剩余空间；屏蔽清单行复用 .ru-row */
 .ru-lab-wide { width: 78px; }
-#ru-single-wrap .ru-row .field[type="number"] { flex: 0 0 96px; }
+.ru-row .field[type="number"] { flex: 0 0 96px; }
 .ru-row .hint { flex: 1 1 auto; min-width: 0; line-height: 1.5; margin: 0; }
-.ru-block-row .ru-lab { width: 44px; }
-.ru-block-row .act { flex-shrink: 0; }
+.ru-block-row .ru-lab, .kr-block-row .ru-lab { width: 44px; }
+.ru-block-row .act, .kr-block-row .act { flex-shrink: 0; }
+/* 搜索范围 / 显示数量 并排一行（卡片「显示设置」+ 规则弹窗通用）：两个控件各占一半，说明文字挂各自输入框下 */
+.ru-duo { display: flex; gap: 20px; margin-top: 12px; }
+.ru-duo-item { flex: 1 1 0; min-width: 0; }
+.ru-duo .ru-row { margin-top: 0; }
+.ru-duo .hint { margin: 4px 0 0; line-height: 1.5; }
 .ru-row .field:disabled, .ru-row .act:disabled, .ru-block-row input:disabled { opacity: .55; cursor: not-allowed; }
 
 /* ===== 开关 ===== */
@@ -635,4 +644,6 @@ td.col-r .act { justify-content: center; }
   .modal, .modal.wide { width: auto; padding: 18px; }
   .stat-card .n { font-size: 22px; }
   .form-row { flex-direction: column; }
+  /* 搜索范围/显示数量 并排组：小屏改回纵向堆叠，避免数字输入框被挤压 */
+  .ru-duo { flex-direction: column; gap: 12px; }
 }
