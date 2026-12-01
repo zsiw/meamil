@@ -68,12 +68,12 @@ ok(/searchParams\.get\('api_key'\)/.test(extractBlock), '传法 5：?api_key=');
 
 /* ---------------- 2. 冒烟测试 ---------------- */
 
-// node:sqlite → D1 接口适配（prepare().bind() 为累积绑定，与 D1 语义一致）
+// node:sqlite → D1 接口适配（bind() 与真实 D1 语义一致：返回只带「本次参数」的新语句，不累积）
 function makeD1(db) {
   function wrap(sql, args) {
     return {
       bind(...more) {
-        return wrap(sql, args.concat(more));
+        return wrap(sql, more);
       },
       async first() {
         const r = db.prepare(sql).get(...args);

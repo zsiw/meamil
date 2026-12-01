@@ -1231,9 +1231,8 @@ async function handleApi(request, env, url) {
       binds.push(parseInt(status, 10));
     }
     sql += ' ORDER BY m.id DESC';
-    let stmt = db.prepare(sql);
-    for (const b of binds) stmt = stmt.bind(b);
-    const items = (await stmt.all()).results || [];
+    // 注意：D1 的 bind() 返回只带「本次参数」的新语句（不累积），必须一次性绑完
+    const items = (await db.prepare(sql).bind(...binds).all()).results || [];
     await attachMailboxRules(db, items);
     return json({ items });
   }
@@ -1331,9 +1330,8 @@ async function handleApi(request, env, url) {
       binds.push(like, like, like, like);
     }
     sql += ' ORDER BY id DESC';
-    let stmt = db.prepare(sql);
-    for (const b of binds) stmt = stmt.bind(b);
-    const items = (await stmt.all()).results || [];
+    // 注意：D1 的 bind() 返回只带「本次参数」的新语句（不累积），必须一次性绑完
+    const items = (await db.prepare(sql).bind(...binds).all()).results || [];
     return json({ items });
   }
 

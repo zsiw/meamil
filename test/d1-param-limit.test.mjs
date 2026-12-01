@@ -39,13 +39,13 @@ function makeD1(db) {
   function wrap(sql, args) {
     return {
       bind(...more) {
-        const total = args.length + more.length;
-        if (total > D1_MAX_PARAMS) {
-          const e = new Error('D1: too many SQL variables (bound ' + total + ' > ' + D1_MAX_PARAMS + ')');
+        // 与真实 D1 语义一致：bind() 返回只带「本次参数」的新语句，不累积
+        if (more.length > D1_MAX_PARAMS) {
+          const e = new Error('D1: too many SQL variables (bound ' + more.length + ' > ' + D1_MAX_PARAMS + ')');
           e.sql = sql;
           throw e;
         }
-        return wrap(sql, args.concat(more));
+        return wrap(sql, more);
       },
       async first() {
         const r = db.prepare(sql).get(...args);

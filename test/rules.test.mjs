@@ -34,7 +34,8 @@ function makeD1(db) {
   function wrap(sql, args) {
     return {
       bind(...more) {
-        return wrap(sql, args.concat(more));
+        // 与真实 D1 语义一致：bind() 返回只带「本次参数」的新语句，不累积
+        return wrap(sql, more);
       },
       async first() {
         const r = db.prepare(sql).get(...args);
