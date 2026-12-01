@@ -1779,13 +1779,30 @@ async function toggleCaptcha(){
   el.classList.remove('busy');
 }
 
+/* 刷新按钮：点击时 ↻ 图标转圈（加载完成停，最少转 600ms 防闪烁） */
+function bindSpinRefresh(btn, loader){
+  if (!btn) return;
+  btn.addEventListener('click', function(){
+    var ico = btn.querySelector('.spin-ico');
+    if (!ico) { loader(); return; }
+    var t0 = Date.now();
+    ico.classList.remove('spin');
+    void ico.offsetWidth; // 强制重排，保证连续点击也能重新起转
+    ico.classList.add('spin');
+    var stop = function(){
+      setTimeout(function(){ ico.classList.remove('spin'); }, Math.max(0, 600 - (Date.now() - t0)));
+    };
+    Promise.resolve().then(loader).then(stop, stop);
+  });
+}
+
 /* ---------- 事件绑定 ---------- */
 function bind(){
   $('login-btn').addEventListener('click', doLogin);
   $('login-pass').addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
   $('login-captcha').addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
   $('captcha-img').addEventListener('click', loadCaptcha);
-  $('captcha-refresh').addEventListener('click', loadCaptcha);
+  bindSpinRefresh($('captcha-refresh'), loadCaptcha);
 
   $('logout-btn').addEventListener('click', async function(){
     try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
@@ -1812,7 +1829,7 @@ function bind(){
     updateMbrDomMode();
   });
   $('mb-modal-save').addEventListener('click', saveMailbox);
-  $('mb-refresh').addEventListener('click', loadMailboxes);
+  bindSpinRefresh($('mb-refresh'), loadMailboxes);
   $('mb-delete').addEventListener('click', deleteMailboxes);
   $('mb-export').addEventListener('click', exportMailboxes);
   $('mb-export-data').addEventListener('click', openMbExportData);
@@ -1885,7 +1902,7 @@ function bind(){
   });
   var smRadios = document.querySelectorAll('input[name="ru-show-mode"]');
   for (var smi = 0; smi < smRadios.length; smi++) smRadios[smi].addEventListener('change', updateRuShowMode);
-  $('ru-refresh').addEventListener('click', loadRules);
+  bindSpinRefresh($('ru-refresh'), loadRules);
   $('ru-delete').addEventListener('click', function(){ deleteRules(Object.keys(S.ruSel).map(Number)); });
   $('ru-export').addEventListener('click', openRuExport);
   $('ru-search').addEventListener('input', function(){ S.ruQuery = this.value; S.ruPage = 1; loadRules(); });
@@ -1935,7 +1952,7 @@ function bind(){
   /* 域名管理 */
   $('dm-add').addEventListener('click', openDmAdd);
   $('dm-add-save').addEventListener('click', dmAddSave);
-  $('dm-refresh').addEventListener('click', dmSync);
+  bindSpinRefresh($('dm-refresh'), dmSync);
   $('dm-delete').addEventListener('click', dmDelete);
   $('dm-cf-purge').addEventListener('click', dmCfPurge);
   $('dm-search').addEventListener('input', function(){ S.dmQuery = this.value; S.dmPage = 1; renderDomainTable(); });
@@ -1968,7 +1985,7 @@ function bind(){
 
   /* 全部邮件 */
   $('em-search').addEventListener('input', function(){ S.emQuery = this.value; S.emPage = 1; loadEmails(); });
-  $('em-refresh').addEventListener('click', loadEmails);
+  bindSpinRefresh($('em-refresh'), loadEmails);
   $('em-delete').addEventListener('click', function(){ deleteEmails(); });
   $('em-check-all').addEventListener('change', function(){
     var checks = document.querySelectorAll('.em-check');

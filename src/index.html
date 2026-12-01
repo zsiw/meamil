@@ -31,7 +31,7 @@
     <div class="captcha-row" id="captcha-row" style="display:none">
       <input id="login-captcha" class="field" placeholder="输入验证码" autocomplete="off" maxlength="6">
       <img id="captcha-img" class="captcha-img" alt="验证码" title="点击图片刷新">
-      <button type="button" class="btn captcha-refresh" id="captcha-refresh" title="换一张">⟲</button>
+      <button type="button" class="btn captcha-refresh btn-refresh" id="captcha-refresh" title="换一张"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
     </div>
     <button class="btn btn-full" id="login-btn">登 录</button>
     <p class="hint" style="text-align:center">Meamil · Powered by CF Workers + D1</p>
@@ -160,7 +160,7 @@
               <option value="1">启用</option>
               <option value="0">停用</option>
             </select>
-            <button class="btn btn-ghost" id="mb-refresh" title="刷新">刷新</button>
+            <button class="btn btn-ghost btn-refresh" id="mb-refresh" title="刷新"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>刷新</button>
             <button class="btn btn-danger" id="mb-delete" title="删除选中">删除</button>
             <button class="btn btn-ghost" id="mb-export-data" title="导出选中邮箱的全部数据（地址/查询码/状态/规则/添加时间），文件可原样回导「批量添加」">导出</button>
             <button class="btn btn-ghost" id="mb-export" title="导出选中的邮箱（邮箱---https://域名/查询码）">📄 导出链接</button>
@@ -196,7 +196,7 @@
           <div class="toolbar" style="padding:16px 16px 0">
             <button class="btn btn-primary" id="ru-add">＋ 添加规则</button>
             <input class="inp search" id="ru-search" placeholder="搜索规则名称 / 发件人 / 收件人 / 正文">
-            <button class="btn btn-ghost" id="ru-refresh" title="刷新">刷新</button>
+            <button class="btn btn-ghost btn-refresh" id="ru-refresh" title="刷新"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>刷新</button>
             <button class="btn btn-danger" id="ru-delete" title="删除选中">删除</button>
             <button class="btn btn-ghost" id="ru-export" title="导出勾选的规则（自定分隔符，默认 Tab）">📄 导出选中</button>
             <div class="grow"></div>
@@ -232,7 +232,7 @@
             <input class="inp search" id="em-search" placeholder="发件人、主题、邮箱、域名" style="width:280px">
             <button class="btn btn-danger" id="em-delete" title="删除">删除</button>
             <button class="btn btn-danger" id="em-purge" title="邮件清除">邮件清除</button>
-            <button class="btn btn-ghost" id="em-refresh" title="刷新">刷新</button>
+            <button class="btn btn-ghost btn-refresh" id="em-refresh" title="刷新"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>刷新</button>
             <div class="grow"></div>
             <span class="count">共 <b id="em-total">0</b> 封</span>
           </div>
@@ -269,7 +269,7 @@
               <option value="disabled">已停用</option>
             </select>
             <button class="btn btn-ghost" id="dm-cf" title="Cloudflare 设置">CF设置（添加API Token）</button>
-            <button class="btn btn-ghost" id="dm-refresh" title="刷新（从 Cloudflare 同步状态，新托管的域名要等1-10分钟再刷新）">刷新</button>
+            <button class="btn btn-ghost btn-refresh" id="dm-refresh" title="刷新（从 Cloudflare 同步状态，新托管的域名要等1-10分钟再刷新）"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>刷新</button>
             <button class="btn btn-danger" id="dm-delete" title="删除选中">删除</button>
             <div class="grow"></div>
             <button class="btn btn-danger" id="dm-cf-purge" title="彻底删除选中域名在 Cloudflare 上的 Zone（含 DNS/Email Routing，不可恢复）">⚠ 清除CF域名</button>

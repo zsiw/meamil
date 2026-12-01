@@ -133,6 +133,54 @@ input[type="radio"] { width: 15px; height: 15px; }
 }
 .captcha-refresh:hover { border-color: var(--primary); color: var(--primary); }
 
+/* ===== 全局点击反馈：按下瞬间 颜色/文字翻转 + 边框发光，松手回弹 ===== */
+.btn:not(:disabled):active, .act:not(:disabled):active, .modal-close:active,
+.drawer-close:active, .rule-chip:active, .pg-item:not(:disabled):active {
+  transform: translateY(1px) scale(.96);
+}
+.btn-ghost:not(:disabled):active, .captcha-refresh:active {
+  background: var(--primary); border-color: var(--primary); color: #fff;
+  box-shadow: 0 0 0 3px rgba(100, 108, 255, .35), 0 0 14px rgba(100, 108, 255, .5);
+}
+.btn-primary:not(:disabled):active {
+  background: #fff; color: var(--primary); border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(100, 108, 255, .35), 0 0 14px rgba(100, 108, 255, .5);
+}
+.btn-full:not(:disabled):active {
+  background: #fff; color: var(--primary); border: 1px solid var(--primary);
+  box-shadow: 0 0 0 3px rgba(100, 108, 255, .35), 0 0 14px rgba(100, 108, 255, .5);
+}
+.btn-danger:not(:disabled):active {
+  background: #d03050; border-color: #d03050; color: #fff;
+  box-shadow: 0 0 0 3px rgba(208, 48, 80, .3), 0 0 14px rgba(208, 48, 80, .5);
+}
+.act:not(:disabled):active {
+  background: var(--primary); border-color: var(--primary); color: #fff;
+  box-shadow: 0 0 0 3px rgba(100, 108, 255, .3), 0 0 12px rgba(100, 108, 255, .45);
+}
+.act.danger:not(:disabled):active {
+  background: #d03050; border-color: #d03050; color: #fff;
+  box-shadow: 0 0 0 3px rgba(208, 48, 80, .3), 0 0 12px rgba(208, 48, 80, .45);
+}
+.modal-close:active, .drawer-close:active {
+  background: var(--primary); color: #fff;
+  box-shadow: 0 0 0 3px rgba(100, 108, 255, .35), 0 0 12px rgba(100, 108, 255, .5);
+}
+.link-btn:active { color: var(--primary-hover); }
+.search-clear:active { transform: translateY(-50%) scale(.9); color: var(--primary); }
+/* 键盘聚焦也给同款发光提示 */
+.btn:focus-visible, .act:focus-visible, .modal-close:focus-visible, .captcha-refresh:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(100, 108, 255, .35), 0 0 12px rgba(100, 108, 255, .45);
+}
+
+/* ===== 刷新按钮：↻ 图标，点击/加载时转圈 ===== */
+.btn-refresh { display: inline-flex; align-items: center; gap: 6px; }
+.btn-refresh .spin-ico { width: 13px; height: 13px; flex-shrink: 0; transition: transform .25s; }
+.btn-refresh:hover .spin-ico { transform: rotate(120deg); }
+.btn-refresh .spin-ico.spin { animation: spin360 .8s linear infinite; }
+@keyframes spin360 { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
 /* ===== 布局 ===== */
 .app { display: flex; height: 100vh; overflow: hidden; }
 .sidebar {
