@@ -430,14 +430,19 @@
           <div class="panel">
             <div class="panel-head">微软邮箱设置（Graph API）</div>
             <div class="panel-body">
-              <div class="hint" style="margin:0 0 10px">预留配置：Microsoft Graph API 对接微软邮箱的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。采用「<b>公共 Client ID + 刷新令牌</b>」免注册应用方案：不需要客户端机密，凭这两个值即可换取 Graph 访问令牌；租户固定走 common（个人与工作学校账号均可）。</div>
+              <div class="hint" style="margin:0 0 10px">预留配置：Microsoft Graph API 对接微软邮箱的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。<b>公共 Client ID</b>（微软一方应用，如 Office / Azure CLI，机密留空）和<b>自己注册的私有应用</b>（填客户端机密，单租户可填租户 ID）都兼容。</div>
               <div class="settings-block">
                 <div class="settings-sub">应用凭据</div>
-                <input class="field" id="set-ms-client-id" placeholder="公共 Client ID（如 Microsoft Office：d3590ed6-52b3-4102-aeff-aad2292ab01c）" autocomplete="off">
+                <div class="form-row">
+                  <input class="field" id="set-ms-client-id" placeholder="Client ID（公共：如 Office d3590ed6-…-aad2292ab01c；或自己注册的应用 ID）" autocomplete="off">
+                  <input class="field" id="set-ms-tenant-id" placeholder="租户 ID（可选，默认 common）" autocomplete="off">
+                </div>
+                <input class="field" id="set-ms-client-secret" type="password" data-secret placeholder="客户端机密（可选：自己注册的私有应用才需要，公共 Client ID 留空）" autocomplete="off">
                 <input class="field" id="set-ms-refresh" type="password" data-secret placeholder="刷新令牌（Refresh Token）" autocomplete="off">
-                <div class="hint">刷新令牌只保存在本站数据库，接口仅返回掩码回显；输入框留空保存 = 不修改，点「清除刷新令牌」删除。注意：刷新令牌每次使用都会轮换，接入功能后需自动保存最新值。</div>
+                <div class="hint">凭据只保存在本站数据库，接口仅返回掩码回显；输入框留空保存 = 不修改，点对应「清除」按钮删除。注意：刷新令牌每次使用都会轮换，接入功能后需自动保存最新值。</div>
                 <div style="display:flex;gap:10px">
-                  <button class="btn btn-danger" id="set-ms-clear" style="display:none">清除刷新令牌</button>
+                  <button class="btn btn-danger" id="set-ms-clear" style="display:none">清除机密</button>
+                  <button class="btn btn-danger" id="set-ms-clear-rt" style="display:none">清除刷新令牌</button>
                   <button class="btn btn-primary" id="set-ms-save" style="margin-left:auto">保存微软邮箱设置</button>
                 </div>
               </div>
@@ -846,7 +851,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.982c0445.js"></script>
+<script src="/assets/admin.2e658da6.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

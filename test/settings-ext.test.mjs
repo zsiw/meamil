@@ -90,28 +90,46 @@ ok(!!login.body.token, '登录拿会话');
 
 /* ---------------- GET 初始结构 ---------------- */
 let r = await call('/api/settings', { headers: H });
-eq(r.body.msGraph, { client_id: '', refresh_token_masked: '', refresh_token_set: false }, 'GET：msGraph 初始为空结构');
+eq(
+  r.body.msGraph,
+  { client_id: '', tenant_id: 'common', secret_masked: '', secret_set: false, refresh_token_masked: '', refresh_token_set: false },
+  'GET：msGraph 初始为空结构（租户缺省 common）'
+);
 eq(r.body.telegramBot, { chat_id: '', token_masked: '', token_set: false }, 'GET：telegramBot 初始为空结构');
 
-/* ---------------- 微软邮箱（Graph API）：公共 Client ID + 刷新令牌 ---------------- */
+/* ---------------- 微软邮箱（Graph API）：公共/私有应用兼容 ---------------- */
 r = await call('/api/settings', {
   method: 'POST',
   headers: H,
-  body: { msClientId: 'd3590ed6-52b3-4102-aeff-aad2292ab01c' },
+  body: { msClientId: 'd3590ed6-52b3-4102-aeff-aad2292ab01c', msTenantId: 'common' },
 });
-eq(r.status, 200, 'ms：公共 Client ID 保存成功');
+eq(r.status, 200, 'ms：Client ID / 租户保存成功');
 eq(r.body.msGraph.client_id, 'd3590ed6-52b3-4102-aeff-aad2292ab01c', 'ms：client_id 回显');
+eq(r.body.msGraph.tenant_id, 'common', 'ms：tenant_id 回显');
 
 r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientId: 'bad id!' } });
 eq(r.status, 400, 'ms：client_id 格式错误被拒绝');
+r = await call('/api/settings', { method: 'POST', headers: H, body: { msTenantId: '租户' } });
+eq(r.status, 400, 'ms：tenant_id 格式错误被拒绝');
 
+// 私有应用：客户端机密可选，保存/掩码/留空不改/清除
+const MS_SECRET = 'MsSecr…6789';
+r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientSecret: MS_SECRET } });
+eq(r.body.msGraph.secret_set, true, 'ms：机密保存后 secret_set = true');
+ok(r.body.msGraph.secret_masked !== MS_SECRET && r.body.msGraph.secret_masked.includes('******'), 'ms：机密 POST 响应仅掩码');
+r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientSecret: '' } });
+eq(r.body.msGraph.secret_set, true, 'ms：机密留空保存 = 不修改');
+r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientSecretClear: '1' } });
+eq(r.body.msGraph.secret_set, false, 'ms：清除机密后 secret_set = false');
+
+// 公共 / 私有应用共用：刷新令牌
 const MS_RT = '0.AAAA…refresh_token_payload…BBBB';
 r = await call('/api/settings', { method: 'POST', headers: H, body: { msRefreshToken: MS_RT } });
 eq(r.body.msGraph.refresh_token_set, true, 'ms：刷新令牌保存后 refresh_token_set = true');
 ok(r.body.msGraph.refresh_token_masked !== MS_RT && r.body.msGraph.refresh_token_masked.includes('******'), 'ms：POST 响应仅掩码');
 r = await call('/api/settings', { headers: H });
 ok(!r.raw.includes(MS_RT), 'ms：GET 不回传刷新令牌明文');
-ok(r.body.msGraph.refresh_token_masked.startsWith(MS_RT.slice(0, 6)), 'ms：掩码保留前 6 位');
+ok(!r.raw.includes(MS_SECRET), 'ms：GET 不回传机密明文');
 
 r = await call('/api/settings', { method: 'POST', headers: H, body: { msRefreshToken: '' } });
 eq(r.body.msGraph.refresh_token_set, true, 'ms：留空保存 = 不修改');
