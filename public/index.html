@@ -387,20 +387,10 @@
           <div class="panel">
             <div class="panel-head">收码规则（key 接码入口查看页）</div>
             <div class="panel-body">
-              <div class="hint" style="margin:0 0 10px">仅作用于 key 接码入口的查看页面（根路径带收码凭据访问）：<b>一条规则即可</b>——发件人 / 收件人 / 正文都支持多关键词（用 | 分隔，任一命中），屏蔽清单可设多个组合。停用或未设置时查看页保持原「全部接码」输出，其余收码 API 功能一律不变。纯文本显示格式：日期时间 | 发件地址 -&gt; 收件地址 | 正文（字体大小不变）。</div>
-              <div class="switch-row">
-                <div>
-                  <div class="switch-label">启用收码规则</div>
-                  <div class="hint" style="margin:2px 0 0">开启后查看页按规则显示最新匹配邮件；关闭后查看页为原「全部接码」输出。</div>
-                </div>
-                <div class="radio-line" style="gap:10px">
-                  <div class="switch" id="kr-toggle" title="点击切换"><div class="knob"></div></div>
-                  <span id="kr-toggle-text" style="font-weight:600;min-width:44px">已关闭</span>
-                </div>
-              </div>
+              <div class="hint" style="margin:0 0 10px">仅作用于 key 接码入口的查看页面（根路径带收码凭据访问）：<b>默认显示最新 15 封纯文本</b>（日期时间 | 发件地址 -&gt; 收件地址 | 正文，text/plain 原样输出，字体与字体大小不变）；<b>设置规则后按规则显示</b>——发件人 / 收件人 / 正文都支持多关键词（用 | 分隔，任一命中），屏蔽清单可设多个组合。其余收码 API 功能一律不变。</div>
               <div class="settings-block">
                 <div class="settings-sub">规则内容</div>
-                <div class="hint" id="kr-summary" style="margin:0 0 10px">未设置规则（查看页为原「全部接码」输出）</div>
+                <div class="hint" id="kr-summary" style="margin:0 0 10px">未设置规则（查看页默认显示最新 15 封纯文本）</div>
                 <div class="toolbar" style="padding:0">
                   <button class="btn btn-primary" id="kr-add">设置规则</button>
                   <button class="btn btn-danger" id="kr-delete" style="display:none">删除规则</button>
@@ -739,7 +729,6 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
       <div class="ru-row"><span class="ru-lab ru-lab-wide">显示字符数</span><input class="field" id="kr-show-chars" type="number" min="1" step="1" value="500"><span class="hint" style="margin:0">默认 500 个，只适用于纯文本显示</span></div>
     </div>
     <div class="modal-foot">
-      <label class="foot-status"><input type="checkbox" id="kr-status" checked> 启用状态</label>
       <button class="btn btn-ghost" onclick="closeMask('mask-kr')">取消</button>
       <button class="btn btn-primary" id="kr-modal-save">保存</button>
     </div>
@@ -796,7 +785,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.423277e7.js"></script>
+<script src="/assets/admin.2aba353f.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

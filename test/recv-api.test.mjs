@@ -365,9 +365,9 @@ eq(r.status, 200, 'GET /?key=*** catch-all');
 eq(String(r.body).trim().split('\n\n').length, 4, '根入口无条件全库拉取（4 封全在，空行分隔）');
 ok(String(r.body).indexOf('654321') > 0, '根入口纯文本输出含正文');
 r = await call('/?key=' + KEY + '&limit=2');
-eq(String(r.body).trim().split('\n\n').length, 2, '根入口支持 limit');
+eq(String(r.body).trim().split('\n\n').length, 4, '根入口 limit 参数已移除（默认视图不做过滤）');
 r = await call('/?key=' + KEY + '&q=654321');
-eq(String(r.body).trim().split('\n\n').length, 1, '根入口同样支持 q/定向字段过滤');
+eq(String(r.body).trim().split('\n\n').length, 4, '根入口 q/定向字段过滤已移除（默认视图不做过滤）');
 r = await call('/?key=WrongKey999');
 eq(r.body.code, 401, '根入口错误 key → 401 信封（fail-closed，信封 HTTP 200 与源一致）');
 eq(r.body.message, '暗号错误，无权访问', '根入口错误 key 文案与 mymail-api 一致');
@@ -459,12 +459,12 @@ ok(!String(r.body).includes('点击查看'), '旧查看方式（历史列表）�
 r = await call('/api/settings', { headers: { cookie } });
 ok(r.body.pubListCount === undefined && r.body.pubPlain === undefined, '设置里不再返回 pubListCount / pubPlain');
 
-/* --- P2. 根入口纯文本格式（mymail-api 全收件风格） --- */
+/* --- P2. 根入口纯文本格式（默认视图：最新 15 封，text/plain 原样） --- */
 r = await call('/api/settings', { method: 'POST', headers: { cookie }, body: { apiKey: KEY } });
 r = await call('/?key=' + KEY);
 const rootLines = String(r.body).trim().split('\n\n');
 eq(rootLines.length, totalMails, '根入口纯文本逐封列出（条目间空行）');
-ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| \S+ -> \S+ \| /.test(rootLines[0]), 'mymail-api 行格式：时间 | 发件人 -> 收件人 | 主题 | 正文');
+ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| \S+ -> \S+ \| /.test(rootLines[0]), '行格式：时间 | 发件人 -> 收件人 | 正文（无主题）');
 ok(rootLines[0].indexOf('<') === -1, '正文 HTML 已清理（不出现标签乱码）');
 ok(String(r.body).indexOf('-> demo@example.com') > 0, '收件人单行展示');
 /* created_at 时间格式与 mymail-api 一致（YYYY-MM-DD HH:mm:ss） */
@@ -501,7 +501,7 @@ r = await call('/parsed_mails?address=demo@example.com&key=' + KEY);
 eq(r.body.results[0].html, [], 'parsed 别名同 cf 格式');
 eq(r.body.results[0].subject, '', 'parsed 别名同 cf 格式（subject）');
 r = await call('/?key=' + KEY + '&q=NO_SUCH_MAIL_XYZ');
-eq(r.body, '暂无相关邮件', '带过滤无命中 → 暂无相关邮件');
+ok(String(r.body) !== '暂无相关邮件' && String(r.body).indexOf(' -> ') > 0, '过滤参数已移除：q 被忽略，返回默认视图');
 sqlite.prepare('DELETE FROM emails').run();
 r = await call('/?key=' + KEY);
 eq(r.body, '没有匹配邮件', '库空无过滤 → 没有匹配邮件');

@@ -1681,10 +1681,8 @@ async function loadKeyRules(){
 
 function renderKrCard(){
   var it = krRule;
-  $('kr-toggle').classList.toggle('on', !!(it && it.status));
-  $('kr-toggle-text').textContent = it && it.status ? '已开启' : '已关闭';
   if (!it) {
-    $('kr-summary').textContent = '未设置规则（查看页为原「全部接码」输出）';
+    $('kr-summary').textContent = '未设置规则（查看页默认显示最新 15 封纯文本）';
     $('kr-delete').style.display = 'none';
     return;
   }
@@ -1773,7 +1771,6 @@ function openKrSetting(){
   if (it) { try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; } }
   renderKrBlockRows(blk);
   updateKrShowMode();
-  $('kr-status').checked = it ? !!it.status : true;
   openMask('mask-kr');
 }
 
@@ -1784,14 +1781,13 @@ async function saveKeyRule(){
   var body = $('kr-body').value.trim();
   var matchEl = document.querySelector('input[name="kr-match"]:checked');
   var match_type = matchEl ? matchEl.value : 'contains';
-  var status = $('kr-status').checked ? 1 : 0;
   var search_scope = parseInt($('kr-search-scope').value, 10) || 5;
   var show_count = parseInt($('kr-show-count').value, 10) || 1;
   var show_chars = parseInt($('kr-show-chars').value, 10) || 500;
   var smEl = document.querySelector('input[name="kr-show-mode"]:checked');
   var show_mode = smEl ? smEl.value : 'text';
   var block_list = getKrBlockList();
-  var payload = { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status, search_scope: search_scope, show_count: show_count, show_mode: show_mode, block_list: block_list, show_chars: show_chars };
+  var payload = { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, search_scope: search_scope, show_count: show_count, show_mode: show_mode, block_list: block_list, show_chars: show_chars };
   try {
     if (krRule) {
       await api('/api/keyRules/' + krRule.id, { method: 'PUT', body: payload });
@@ -1807,7 +1803,7 @@ async function saveKeyRule(){
 
 async function deleteKeyRules(){
   if (!krRule) return;
-  if (!(await askConfirm({ text: '确定删除该收码规则？删除后查看页恢复原「全部接码」输出。', okText: '删除' }))) return;
+  if (!(await askConfirm({ text: '确定删除该收码规则？删除后查看页恢复默认显示（最新 15 封纯文本）。', okText: '删除' }))) return;
   try {
     await api('/api/keyRules', { method: 'DELETE', body: { ids: [krRule.id] } });
     toast('删除成功');
@@ -2196,15 +2192,6 @@ function bind(){
   $('kr-add').addEventListener('click', openKrSetting);
   $('kr-modal-save').addEventListener('click', saveKeyRule);
   $('kr-delete').addEventListener('click', deleteKeyRules);
-  $('kr-toggle').addEventListener('click', async function(){
-    if (!krRule) { toast('请先设置规则'); return; }
-    var st = krRule.status ? 0 : 1;
-    try {
-      await api('/api/keyRules/' + krRule.id, { method: 'PUT', body: { status: st } });
-      toast(st ? '收码规则已启用：查看页按规则显示' : '收码规则已停用：查看页恢复原「全部接码」输出');
-      loadKeyRules();
-    } catch (e) {}
-  });
   $('kr-block-add').addEventListener('click', function(){
     var wrap = $('kr-block-list');
     var tmp = document.createElement('div');

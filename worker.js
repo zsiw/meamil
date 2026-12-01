@@ -2405,9 +2405,9 @@ function renderRuleChain(rules, allRows, tz, lineStyle) {
   }
   // 整页渲染（老样式：不显示规则名）
   if (!parts.length) {
-    // 无命中：启用规则全是纯文本 → 老 usms 纯文本页；含 HTML 规则 → HTML 空页
+    // 无命中：含 HTML 规则 → HTML 空页；纯文本规则 → 空文案（收码入口 text/plain 原样，查询码页 usms 纯文本页）
     if (rules.some((r) => r.show_mode === 'html')) return htmlResponse('<div class="wrap"><div class="empty">暂无匹配内容</div></div>');
-    return plainTextResponse('暂无匹配内容');
+    return lineStyle === 'addr' ? recvPlainText('暂无匹配内容') : plainTextResponse('暂无匹配内容');
   }
   const textLines = [];
   let hasHtml = false;
@@ -2416,8 +2416,8 @@ function renderRuleChain(rules, allRows, tz, lineStyle) {
     else textLines.push(...p.lines);
   }
   if (!hasHtml) {
-    // 纯文本结果：整页 = 老 usms 纯文本页（body > pre，左上角起排、无居中容器、无规则名）
-    return plainTextResponse(textLines.join('\n\n'));
+    // 纯文本结果：收码入口 text/plain 原样输出（字体与字体大小不变）；查询码页 = 老 usms 纯文本页
+    return lineStyle === 'addr' ? recvPlainText(textLines.join('\n\n')) : plainTextResponse(textLines.join('\n\n'));
   }
   // 含 HTML 打印块：老 HTML 打印页（居中 850 栏）；纯文本块仍以 usms 样式 pre 呈现
   let inner = '';
@@ -3114,11 +3114,9 @@ function recvPlainLine(row, tz) {
   return fmtPubPlainTime(row.received_at, tz) + ' | ' + sender + ' -> ' + recipient + ' | ' + singleLine;
 }
 
-/* 根路径全库接码入口（mymail-api 风格纯文本全收件）：
-   GET /?key=*** 每封一行「时间 | 发件人 -> 收件人 | 主题 | 正文」，条目间空行分隔；
-   同样支持 q/toEmail 等过滤与 limit/num/timeSort（与 /search 一致），只是不带条件也能拉。 */
-/* 收码显示规则（key_rules，系统设置 → 收码规则 卡片）：与查询码页同一套规则链（renderRuleChain），
-   区别：搜索范围取全库最近 X 封收件（不限邮箱）；纯文本行格式「日期时间 | 发件地址 -> 收件地址 | 正文」。 */
+/* 收码显示规则（key_rules，系统设置 → 收码规则 卡片，只设一条）：与查询码页同一套规则链（renderRuleChain），
+   区别：搜索范围取全库最近 X 封收件（不限邮箱）；纯文本行格式「日期时间 | 发件地址 -> 收件地址 | 正文」，
+   纯文本结果直接 text/plain 原样输出（不套样式页，字体与字体大小保持原样）。 */
 async function recvKeyRulePage(db, rules) {
   const tz = await getSetting(db, 'mailTime', 'original');
   const maxScope = rules.reduce((m, r) => Math.max(m, Math.max(1, Math.min(1000, parseInt(r.search_scope, 10) || 5))), 1);
@@ -3130,28 +3128,40 @@ async function recvKeyRulePage(db, rules) {
   return renderRuleChain(rules, allRows, tz, 'addr');
 }
 
-/* 收码规则分流（根路径入口专有）：&rule=规则名称 只跑指定一条（名称不存在/已停用 → 404）；
-   不带 rule 参数则全部启用规则按添加顺序依次执行（与查询码页同一套规则链）；
-   没有启用中的规则时保持原有「全部接码」输出不变（规则模式下不叠加 q/limit 等过滤参数）。 */
+/* 查看页默认显示（未设置规则）：最新 15 封纯文本，每封一行「日期时间 | 发件地址 -> 收件地址 | 正文」，
+   条目间空行分隔，text/plain 原样输出（字体与字体大小保持原样）。 */
+async function recvDefaultView(db) {
+  const tz = await getSetting(db, 'mailTime', 'original');
+  const rows =
+    (await db
+      .prepare('SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails ORDER BY received_at DESC, id DESC LIMIT 15')
+      .all()).results || [];
+  if (!rows.length) return recvPlainText('没有匹配邮件');
+  let out = '';
+  for (const mail of rows) {
+    const text = wrapLinks(toCleanText(mail)).replace(/\s+/g, ' ').trim();
+    out += fmtPubPlainTime(mail.received_at, tz) + ' | ' + ruleAddrPure(mail.from_addr) + ' -> ' + ruleAddrPure(mail.to_addr) + ' | ' + text + '\n\n';
+  }
+  return recvPlainText(out);
+}
+
+/* 根路径查看页（原「全部接码」mymail-api 风格显示已整体移除）：
+   设置了收码规则 → 按规则显示（&rule=规则名称 指定单条，名称不存在 → 404）；
+   未设置规则 → 默认显示最新 15 封纯文本（同一行格式，字体不变）。 */
 async function recvCatchAll(ctx) {
   if (!ctx.enabled || !(await recvKeyOk(ctx.request, ctx.env, ctx.url))) {
     return recvFail(401, '暗号错误，无权访问');
   }
+  const db = ctx.env.db;
   const ruleName = ctx.url.searchParams.get('rule') || '';
   if (ruleName) {
-    const rule = await ctx.env.db.prepare('SELECT * FROM key_rules WHERE name = ?').bind(ruleName).first();
-    if (!rule || !rule.status) return plainTextResponse('规则不存在或已停用', 404);
-    return recvKeyRulePage(ctx.env.db, [rule]);
+    const rule = await db.prepare('SELECT * FROM key_rules WHERE name = ?').bind(ruleName).first();
+    if (!rule) return recvPlainText('规则不存在', 404);
+    return recvKeyRulePage(db, [rule]);
   }
-  const rules = (await ctx.env.db.prepare('SELECT * FROM key_rules WHERE status = 1 ORDER BY id ASC').all()).results || [];
-  if (rules.length) return recvKeyRulePage(ctx.env.db, rules);
-  const q = await recvQueryRows(ctx, recvQueryParams(ctx), false);
-  if (q.error) return q.error;
-  if (!q.rows.length) return recvPlainText(q.filtered ? '暂无相关邮件' : '没有匹配邮件');
-  const tz = await getSetting(ctx.env.db, 'mailTime', 'original');
-  let out = '';
-  for (const row of q.rows) out += recvPlainLine(row, tz) + '\n\n';
-  return recvPlainText(out);
+  const rule = await db.prepare('SELECT * FROM key_rules ORDER BY id DESC LIMIT 1').first();
+  if (rule) return recvKeyRulePage(db, [rule]);
+  return recvDefaultView(db);
 }
 
 async function recvBatchDelete(ctx) {
