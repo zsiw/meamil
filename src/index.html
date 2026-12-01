@@ -396,6 +396,25 @@
                   <button class="btn btn-danger" id="kr-delete" style="display:none">删除规则</button>
                 </div>
               </div>
+              <div class="settings-block">
+                <div class="settings-sub">显示设置</div>
+                <div class="ru-row">
+                  <span class="ru-lab ru-lab-wide">搜索范围</span>
+                  <input class="field" id="kr-search-scope" type="number" min="1" step="1" value="5">
+                  <span class="hint" style="margin:0">默认前 5 封最新收件</span>
+                </div>
+                <div class="ru-row">
+                  <span class="ru-lab ru-lab-wide">显示数量</span>
+                  <input class="field" id="kr-show-count" type="number" min="1" step="1" value="1">
+                  <span class="hint" style="margin:0">默认最新一封收邮件，HTML/纯文本都适用</span>
+                </div>
+                <div class="radio-line" style="margin-top:12px">
+                  <span>显示方式</span>
+                  <label><input type="radio" name="kr-show-mode" value="html"> HTML</label>
+                  <label><input type="radio" name="kr-show-mode" value="text" checked> 纯文本</label>
+                </div>
+                <div class="hint" style="margin:6px 0 0">改动即保存（仅在设置了规则时生效；未设置规则时查看页固定显示最新 15 封纯文本）。显示方式 = HTML 时，弹窗里的屏蔽清单 / 显示字符数不可用。</div>
+              </div>
             </div>
           </div>
         </div>
@@ -701,7 +720,6 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
     <button class="modal-close" title="关闭" onclick="closeMask('mask-kr')">×</button>
     <h3 id="kr-modal-title">设置收码规则</h3>
     <div class="modal-body">
-      <div class="ru-row"><span class="ru-lab">名称</span><input class="field" id="kr-name" placeholder="规则名称（必填，不可与已有重名）"></div>
       <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="kr-sender" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
       <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="kr-recipient" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
       <div class="ru-row"><span class="ru-lab">正文</span><input class="field" id="kr-body" placeholder="多关键词用 | 分隔"></div>
@@ -710,14 +728,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
         <label><input type="radio" name="kr-match" value="contains"> 包含</label>
         <label><input type="radio" name="kr-match" value="equal" checked> 等值</label>
       </div>
-      <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/正文多关键词都用 | 分隔。</div>
-      <div class="ru-row"><span class="ru-lab ru-lab-wide">搜索范围</span><input class="field" id="kr-search-scope" type="number" min="1" step="1" value="5"><span class="hint" style="margin:0">默认前 5 封最新收件</span></div>
-      <div class="ru-row"><span class="ru-lab ru-lab-wide">显示数量</span><input class="field" id="kr-show-count" type="number" min="1" step="1" value="1"><span class="hint" style="margin:0">默认最新一封收邮件，HTML/纯文本都适用</span></div>
-      <div class="radio-line" style="margin-top:12px">
-        <span>显示方式</span>
-        <label><input type="radio" name="kr-show-mode" value="html"> HTML</label>
-        <label><input type="radio" name="kr-show-mode" value="text" checked> 纯文本</label>
-      </div>
+      <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/正文多关键词都用 | 分隔。搜索范围 / 显示数量 / 显示方式在卡片的「显示设置」里直接改。</div>
       <div id="kr-block-wrap" style="margin-top:12px">
         <div class="radio-line" style="margin-bottom:4px">
           <span>屏蔽清单</span>

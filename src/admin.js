@@ -1684,24 +1684,56 @@ function renderKrCard(){
   if (!it) {
     $('kr-summary').textContent = '未设置规则（查看页默认显示最新 15 封纯文本）';
     $('kr-delete').style.display = 'none';
-    return;
+  } else {
+    $('kr-delete').style.display = '';
+    var blk = [];
+    try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; }
+    // 搜索范围/显示数量/显示方式已改成卡片上的「显示设置」控件，不再进摘要
+    var parts = [
+      '发件人：' + ruleVal(it.sender),
+      '收件人：' + ruleVal(it.recipient),
+      '正文：' + ruleVal(it.body),
+      '匹配方式：' + (it.match_type === 'equal' ? '等值' : '包含'),
+      '屏蔽清单：' + (blk.length ? blk.length + ' 组' : '无'),
+      '显示字符数：' + it.show_chars
+    ];
+    $('kr-summary').textContent = parts.join(' · ');
   }
-  $('kr-delete').style.display = '';
-  var blk = [];
-  try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; }
-  var parts = [
-    '名称：' + it.name,
-    '发件人：' + ruleVal(it.sender),
-    '收件人：' + ruleVal(it.recipient),
-    '正文：' + ruleVal(it.body),
-    '匹配方式：' + (it.match_type === 'equal' ? '等值' : '包含'),
-    '搜索范围：最近 ' + it.search_scope + ' 封',
-    '显示数量：' + it.show_count + ' 封',
-    '显示方式：' + (it.show_mode === 'html' ? 'HTML' : '纯文本'),
-    '屏蔽清单：' + (blk.length ? blk.length + ' 组' : '无'),
-    '显示字符数：' + it.show_chars
-  ];
-  $('kr-summary').textContent = parts.join(' · ');
+  renderKrDisplay();
+}
+
+/* 「显示设置」三件套（搜索范围/显示数量/显示方式）在卡片上直接改，与规则同步；
+   未设置规则时回落默认值，创建规则时随弹窗一起提交。 */
+function renderKrDisplay(){
+  var it = krRule;
+  $('kr-search-scope').value = it && it.search_scope != null ? it.search_scope : 5;
+  $('kr-show-count').value = it && it.show_count != null ? it.show_count : 1;
+  var sm = document.querySelectorAll('input[name="kr-show-mode"]');
+  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === (it && it.show_mode === 'html' ? 'html' : 'text'));
+}
+
+/* 改动即存：只传这三个字段，后端按原记录回填其余字段（部分更新不丢字段）。
+   未设置规则时无可存对象，值先留在表单里，随首次创建一起提交。 */
+function getKrDisplay(){
+  var smEl = document.querySelector('input[name="kr-show-mode"]:checked');
+  return {
+    search_scope: parseInt($('kr-search-scope').value, 10) || 5,
+    show_count: parseInt($('kr-show-count').value, 10) || 1,
+    show_mode: smEl ? smEl.value : 'text'
+  };
+}
+
+async function saveKrDisplay(){
+  updateKrShowMode();
+  if (!krRule) return;
+  var d = getKrDisplay();
+  try {
+    await api('/api/keyRules/' + krRule.id, { method: 'PUT', body: d });
+    krRule.search_scope = d.search_scope;
+    krRule.show_count = d.show_count;
+    krRule.show_mode = d.show_mode;
+    toast('显示设置已保存');
+  } catch (e) {}
 }
 
 /* ---- 显示设置：屏蔽清单（开始/结尾组合，可多个） + 纯文本限定项联动（收码规则弹窗） ---- */
@@ -1755,18 +1787,13 @@ function updateKrShowMode(){
 function openKrSetting(){
   var it = krRule;
   $('kr-modal-title').textContent = it ? '编辑收码规则' : '设置收码规则';
-  $('kr-name').value = it ? (it.name || '') : '';
   $('kr-sender').value = it ? (it.sender || '') : '';
   $('kr-recipient').value = it ? (it.recipient || '') : '';
   $('kr-body').value = it ? (it.body || '') : '';
   var mr = document.querySelectorAll('input[name="kr-match"]');
   var want = it && it.match_type === 'contains' ? 'contains' : 'equal';
   for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === want);
-  $('kr-search-scope').value = it && it.search_scope != null ? it.search_scope : 5;
-  $('kr-show-count').value = it && it.show_count != null ? it.show_count : 1;
   $('kr-show-chars').value = it && it.show_chars != null ? it.show_chars : 500;
-  var sm = document.querySelectorAll('input[name="kr-show-mode"]');
-  for (var n = 0; n < sm.length; n++) sm[n].checked = (sm[n].value === (it && it.show_mode === 'html' ? 'html' : 'text'));
   var blk = [];
   if (it) { try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; } }
   renderKrBlockRows(blk);
@@ -1775,19 +1802,15 @@ function openKrSetting(){
 }
 
 async function saveKeyRule(){
-  var name = $('kr-name').value.trim();
   var sender = $('kr-sender').value.trim();
   var recipient = $('kr-recipient').value.trim();
   var body = $('kr-body').value.trim();
   var matchEl = document.querySelector('input[name="kr-match"]:checked');
   var match_type = matchEl ? matchEl.value : 'contains';
-  var search_scope = parseInt($('kr-search-scope').value, 10) || 5;
-  var show_count = parseInt($('kr-show-count').value, 10) || 1;
   var show_chars = parseInt($('kr-show-chars').value, 10) || 500;
-  var smEl = document.querySelector('input[name="kr-show-mode"]:checked');
-  var show_mode = smEl ? smEl.value : 'text';
+  var disp = getKrDisplay();
   var block_list = getKrBlockList();
-  var payload = { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, search_scope: search_scope, show_count: show_count, show_mode: show_mode, block_list: block_list, show_chars: show_chars };
+  var payload = { sender: sender, recipient: recipient, body: body, match_type: match_type, search_scope: disp.search_scope, show_count: disp.show_count, show_mode: disp.show_mode, block_list: block_list, show_chars: show_chars };
   try {
     if (krRule) {
       await api('/api/keyRules/' + krRule.id, { method: 'PUT', body: payload });
@@ -2205,7 +2228,10 @@ function bind(){
     });
   });
   var ksmRadios = document.querySelectorAll('input[name="kr-show-mode"]');
-  for (var ksi = 0; ksi < ksmRadios.length; ksi++) ksmRadios[ksi].addEventListener('change', updateKrShowMode);
+  for (var ksi = 0; ksi < ksmRadios.length; ksi++) ksmRadios[ksi].addEventListener('change', saveKrDisplay);
+  // 搜索范围/显示数量：失焦/回车提交时才存（change 事件），避免输入到一半就存
+  $('kr-search-scope').addEventListener('change', saveKrDisplay);
+  $('kr-show-count').addEventListener('change', saveKrDisplay);
   // 浏览器前进/后退或手改 #hash 时切换页面
   window.addEventListener('hashchange', function(){
     var h = (location.hash || '').replace(/^#/, '');

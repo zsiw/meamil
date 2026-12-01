@@ -276,16 +276,16 @@ async function initDB(db) {
       'CREATE TABLE IF NOT EXISTS domains (id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT, nameservers TEXT, cf_zone_id TEXT, active INTEGER DEFAULT 0, route_status INTEGER DEFAULT 0, https_on INTEGER DEFAULT 0)'
     ),
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS mailboxes (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT)'
+      'CREATE TABLE IF NOT EXISTS mailboxes (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT, query_code TEXT)'
     ),
     db.prepare(
       'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
     ),
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS key_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
+      'CREATE TABLE IF NOT EXISTS key_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
     ),
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS emails (id INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT, from_name TEXT, from_addr TEXT, to_addr TEXT, subject TEXT, preview TEXT, body_html TEXT, body_text TEXT, received_at TEXT)'
+      'CREATE TABLE IF NOT EXISTS emails (id INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT, from_name TEXT, from_addr TEXT, to_addr TEXT, subject TEXT, preview TEXT, body_html TEXT, body_text TEXT, received_at TEXT, raw_src TEXT)'
     ),
     db.prepare(
       'CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, detail TEXT, created_at TEXT)'
@@ -298,6 +298,7 @@ async function initDB(db) {
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_time ON emails (received_at)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_to_time ON emails (to_addr, received_at)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_mailboxes_code ON mailboxes (query_code)'),
   ]);
   const has = await db.prepare('SELECT value FROM settings WHERE key = ?').bind('username').first();
   if (!has) {
@@ -309,69 +310,6 @@ async function initDB(db) {
     ]);
     await logActivity(db, 'system', '系统初始化完成，默认账号 admin / 123456');
   }
-  // 旧库兼容：补充新列（已存在则忽略）。仅当 schema 版本不足时执行，
-  // 避免每次启动都白跑 6 次注定失败的 ALTER 往返
-  const verRow = await db.prepare('SELECT value FROM settings WHERE key = ?').bind('schema_ver').first();
-  const schemaVer = verRow ? (parseInt(verRow.value, 10) || 0) : 0;
-  if (schemaVer < 2) {
-    const alters = [
-      'ALTER TABLE emails ADD COLUMN raw_src TEXT',
-      'ALTER TABLE mailboxes ADD COLUMN query_code TEXT',
-      'ALTER TABLE domains ADD COLUMN nameservers TEXT',
-      'ALTER TABLE domains ADD COLUMN cf_zone_id TEXT',
-      'ALTER TABLE domains ADD COLUMN active INTEGER DEFAULT 0',
-      'ALTER TABLE domains ADD COLUMN route_status INTEGER DEFAULT 0',
-    ];
-    for (const sql of alters) {
-      try { await db.prepare(sql).run(); } catch (e) {}
-    }
-    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '2').run();
-  }
-  if (schemaVer < 3) {
-    try {
-      await db.prepare('ALTER TABLE domains ADD COLUMN https_on INTEGER DEFAULT 0').run();
-    } catch (e) {}
-    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '3').run();
-  }
-  if (schemaVer < 4) {
-    // 历史遗留列（「规则邮箱」已整块移除，代码不再读写）：保留 ALTER 只为旧库列结构稳定，
-    // 新逻辑只用 query_code 一个查询码。
-    try {
-      await db.prepare('ALTER TABLE mailboxes ADD COLUMN rule INTEGER DEFAULT 0').run();
-    } catch (e) {}
-    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '4').run();
-  }
-  if (schemaVer < 5) {
-    // 规则表补充 status（启用/停用滑动开关）；新建库已含此列，ALTER 失败则忽略
-    try {
-      await db.prepare('ALTER TABLE rules ADD COLUMN status INTEGER DEFAULT 1').run();
-    } catch (e) {}
-    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '5').run();
-  }
-  if (schemaVer < 6) {
-    // 规则表补充显示设置：搜索范围/显示数量/显示方式/屏蔽清单/显示字符数（新建库已含这些列，ALTER 失败则忽略）
-    const alters = [
-      'ALTER TABLE rules ADD COLUMN search_scope INTEGER DEFAULT 5',
-      'ALTER TABLE rules ADD COLUMN show_count INTEGER DEFAULT 1',
-      "ALTER TABLE rules ADD COLUMN show_mode TEXT DEFAULT 'text'",
-      "ALTER TABLE rules ADD COLUMN block_list TEXT DEFAULT '[]'",
-      'ALTER TABLE rules ADD COLUMN show_chars INTEGER DEFAULT 500',
-    ];
-    for (const sql of alters) {
-      try { await db.prepare(sql).run(); } catch (e) {}
-    }
-    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '6').run();
-  }
-  if (schemaVer < 7) {
-    // 历史遗留列（原「规则邮箱」的第二套查询码）：保留 ALTER 只为旧库列结构稳定，
-    // 现已收敛为单查询码 query_code，代码零引用。
-    try {
-      await db.prepare('ALTER TABLE mailboxes ADD COLUMN rule_query_code TEXT').run();
-    } catch (e) {}
-    await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind('schema_ver', '7').run();
-  }
-  // 该索引依赖 query_code 列，必须在上方 ALTER 之后创建（IF NOT EXISTS 幂等）
-  await db.prepare('CREATE INDEX IF NOT EXISTS idx_mailboxes_code ON mailboxes (query_code)').run();
 }
 
 /* ---------------- 邮件保留期：自动清理旧邮件，防止撑爆 D1 ---------------- */
@@ -1088,9 +1026,13 @@ function normalizeBlockList(v) {
   return JSON.stringify(out);
 }
 
-/* 校验并规范化规则字段：name 必填，sender/recipient/body 至少一项，match_type 等值/包含；
-   显示设置（search_scope/show_count/show_mode/block_list/show_chars）带默认值与范围钳制 */
-function normalizeRule(input, base) {
+/* 校验并规范化规则字段：sender/recipient/body 至少一项，match_type 等值/包含；
+   显示设置（search_scope/show_count/show_mode/block_list/show_chars）带默认值与范围钳制；
+   opts.requireName === false 时名称可省（收码规则），默认必填（规则管理）。 */
+function normalizeRule(input, base, opts) {
+  // requireName：「规则管理」的规则要绑邮箱、要进导出，名称必填且唯一；
+  // 「收码规则」只有一条、无任何名称消费方，故可省略（opts.requireName === false）。
+  const requireName = !opts || opts.requireName !== false;
   const pick = (k, d) => (input[k] !== undefined ? String(input[k] ?? '') : base ? String(base[k] ?? '') : d);
   const name = pick('name', '').trim();
   const sender = pick('sender', '').trim();
@@ -1116,7 +1058,7 @@ function normalizeRule(input, base) {
   const block_list = normalizeBlockList(blockRaw === undefined ? '[]' : blockRaw);
   // 显示字符数：纯文本截断上限（默认 500 个，仅纯文本显示适用）
   const show_chars = pickInt('show_chars', 500, 1, 100000);
-  if (!name) return { error: '规则名称不能为空' };
+  if (requireName && !name) return { error: '规则名称不能为空' };
   if (!sender && !recipient && !body) return { error: '发件人、收件人、正文至少填写一项' };
   return { name, sender, recipient, body, match_type: mt, status, search_scope, show_count, show_mode, block_list, show_chars };
 }
@@ -1415,16 +1357,17 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  /* 收码规则（/?key=xxx 显示规则；系统设置 → 收码规则 卡片管理，字段语义与规则管理一致） */
-  const KEY_RULE_COLS = 'id, name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars';
+  /* 收码规则（/?key=xxx 显示规则；系统设置 → 收码规则 卡片管理，只设一条）。
+     无名称：单条规则无需标识，名称只当过标签（含 ?rule=名称 深链）已整体移除。 */
+  const KEY_RULE_COLS = 'id, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars';
   if (path === '/api/keyRules' && method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
     let sql = 'SELECT ' + KEY_RULE_COLS + ' FROM key_rules WHERE 1=1';
     const binds = [];
     if (q) {
-      sql += ' AND (LOWER(name) LIKE ? OR LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ?)';
+      sql += ' AND (LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ?)';
       const like = '%' + q + '%';
-      binds.push(like, like, like, like);
+      binds.push(like, like, like);
     }
     sql += ' ORDER BY id DESC';
     const items = (await db.prepare(sql).bind(...binds).all()).results || [];
@@ -1433,15 +1376,13 @@ async function handleApi(request, env, url) {
 
   if (path === '/api/keyRules' && method === 'POST') {
     const body = await readBody(request);
-    const r = normalizeRule(body);
+    const r = normalizeRule(body, null, { requireName: false });
     if (r.error) return json({ error: r.error }, 400);
-    const dup = await db.prepare('SELECT id FROM key_rules WHERE name = ?').bind(r.name).first();
-    if (dup) return json({ error: '规则名称已存在' }, 400);
     await db
-      .prepare('INSERT INTO key_rules (name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
+      .prepare('INSERT INTO key_rules (sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(r.sender, r.recipient, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
       .run();
-    await logActivity(db, 'keyrule', '新增收码规则 ' + r.name);
+    await logActivity(db, 'keyrule', '新增收码规则');
     return json({ ok: true });
   }
 
@@ -1450,22 +1391,21 @@ async function handleApi(request, env, url) {
     const body = await readBody(request);
     const old = await db.prepare('SELECT * FROM key_rules WHERE id = ?').bind(id).first();
     if (!old) return json({ error: '规则不存在' }, 404);
-    // 仅传 status（卡片滑动开关）→ 只切状态，不校验/改写其它字段
-    if (body.status !== undefined && body.name === undefined && body.sender === undefined && body.recipient === undefined && body.body === undefined && body.match_type === undefined && body.search_scope === undefined && body.show_count === undefined && body.show_mode === undefined && body.block_list === undefined && body.show_chars === undefined) {
+    // 仅传 status → 只切状态；只传显示设置（搜索范围/显示数量/显示方式/屏蔽清单/显示字符数）→ 部分更新，
+    // 两者都不校验/不改写其余字段（normalizeRule 的 base 回填保证部分更新不丢字段）。
+    if (Object.keys(body).every((k) => k === 'status')) {
       const st = body.status ? 1 : 0;
       await db.prepare('UPDATE key_rules SET status = ? WHERE id = ?').bind(st, id).run();
-      await logActivity(db, 'keyrule', (st ? '启用' : '停用') + '收码规则 ' + old.name);
+      await logActivity(db, 'keyrule', st ? '启用收码规则' : '停用收码规则');
       return json({ ok: true });
     }
-    const r = normalizeRule(body, old);
+    const r = normalizeRule(body, old, { requireName: false });
     if (r.error) return json({ error: r.error }, 400);
-    const dup = await db.prepare('SELECT id FROM key_rules WHERE name = ? AND id != ?').bind(r.name, id).first();
-    if (dup) return json({ error: '规则名称已存在' }, 400);
     await db
-      .prepare('UPDATE key_rules SET name = ?, sender = ?, recipient = ?, body = ?, match_type = ?, status = ?, search_scope = ?, show_count = ?, show_mode = ?, block_list = ?, show_chars = ? WHERE id = ?')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars, id)
+      .prepare('UPDATE key_rules SET sender = ?, recipient = ?, body = ?, match_type = ?, status = ?, search_scope = ?, show_count = ?, show_mode = ?, block_list = ?, show_chars = ? WHERE id = ?')
+      .bind(r.sender, r.recipient, r.body, r.match_type, r.status, r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars, id)
       .run();
-    await logActivity(db, 'keyrule', '修改收码规则 ' + r.name);
+    await logActivity(db, 'keyrule', '修改收码规则');
     return json({ ok: true });
   }
 
@@ -1473,9 +1413,8 @@ async function handleApi(request, env, url) {
     const body = await readBody(request);
     const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
     if (!ids.length) return json({ error: '请选择要删除的规则' }, 400);
-    for (const id of ids) {
-      const r = await db.prepare('SELECT name FROM key_rules WHERE id = ?').bind(id).first();
-      if (r) await logActivity(db, 'keyrule', '删除收码规则 ' + r.name);
+    if (await db.prepare('SELECT id FROM key_rules WHERE id = ?').bind(ids[0]).first()) {
+      await logActivity(db, 'keyrule', '删除收码规则');
     }
     await runInChunks(db, ids, (n) => 'DELETE FROM key_rules WHERE id IN (' + inPh(n) + ')');
     return json({ ok: true });
@@ -3146,19 +3085,13 @@ async function recvDefaultView(db) {
 }
 
 /* 根路径查看页（原「全部接码」mymail-api 风格显示已整体移除）：
-   设置了收码规则 → 按规则显示（&rule=规则名称 指定单条，名称不存在 → 404）；
+   设置了收码规则 → 按那条规则显示（收码规则只设一条，原 ?rule=名称 深链已随「名称」字段一并下线）；
    未设置规则 → 默认显示最新 15 封纯文本（同一行格式，字体不变）。 */
 async function recvCatchAll(ctx) {
   if (!ctx.enabled || !(await recvKeyOk(ctx.request, ctx.env, ctx.url))) {
     return recvFail(401, '暗号错误，无权访问');
   }
   const db = ctx.env.db;
-  const ruleName = ctx.url.searchParams.get('rule') || '';
-  if (ruleName) {
-    const rule = await db.prepare('SELECT * FROM key_rules WHERE name = ?').bind(ruleName).first();
-    if (!rule) return recvPlainText('规则不存在', 404);
-    return recvKeyRulePage(db, [rule]);
-  }
   const rule = await db.prepare('SELECT * FROM key_rules ORDER BY id DESC LIMIT 1').first();
   if (rule) return recvKeyRulePage(db, [rule]);
   return recvDefaultView(db);
