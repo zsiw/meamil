@@ -302,11 +302,11 @@ input[type="radio"] { width: 15px; height: 15px; }
 .login-action { margin-top: 8px; }
 .login-other {
   display: flex; align-items: center; justify-content: flex-end;
-  gap: 6px; margin-top: 10px;
+  gap: 8px; margin-top: 10px;
 }
 .other-label { font-size: 12px; color: var(--text-3); white-space: nowrap; }
 
-/* ===== 第三方登录小图标（.social 通用，内嵌 15×15 fill=currentColor 的图标） ===== */
+/* ===== 第三方登录小图标（.social 通用，内嵌 fill=currentColor 的图标） ===== */
 .social {
   display: inline-flex; align-items: center; justify-content: center;
   width: 18px; height: 18px; color: var(--text-3); cursor: pointer;
@@ -314,29 +314,41 @@ input[type="radio"] { width: 15px; height: 15px; }
   -webkit-tap-highlight-color: transparent;
 }
 .social:hover { color: var(--primary); }
-.social:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 3px; }
+.social:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 50%; }
 
-/* ===== Telegram 图标：鼠标移上去 / 点击后 3D 翻转（正面灰 → 反面主色） ===== */
-.tg-flip {
-  position: relative; perspective: 260px; flex-shrink: 0;
-  transform-style: preserve-3d;
+/* ===== Telegram 同心圆徽章：大圆 + 居中小圆 + 居中 tg 图标 =====
+   未悬停：大圆 #f0f1fa / 小圆 #666ffe / tg 白色
+   悬停翻转：大圆 #666ffe / 小圆 白色 / tg #666ffe （整体配色反转） */
+.social.tg-flip {
+  position: relative; width: 32px; height: 32px; flex-shrink: 0;
+  perspective: 420px; transform-style: preserve-3d;
   transition: transform .55s cubic-bezier(.22,.72,.28,1);
 }
 .tg-face {
   position: absolute; left: 0; top: 0; width: 100%; height: 100%;
-  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
   backface-visibility: hidden; -webkit-backface-visibility: hidden;
   transition: opacity .2s;
 }
-.tg-front { transform: rotateY(0deg); color: var(--text-3); }
-.tg-back  { transform: rotateY(180deg); color: var(--primary); }
+/* 大圆 */
+.tg-front { background: #f0f1fa; color: #ffffff; transform: rotateY(0deg); }
+.tg-back  { background: #666ffe; color: #666ffe; transform: rotateY(180deg); }
+/* 小圆：居中，直径为大圆的 54% */
+.tg-ring {
+  position: absolute; left: 50%; top: 50%; width: 54%; height: 54%;
+  border-radius: 50%; transform: translate(-50%, -50%);
+}
+.tg-front .tg-ring { background: #666ffe; }
+.tg-back  .tg-ring { background: #ffffff; }
+/* tg 图标：压在小圆正中（currentColor 取自 .tg-face 的 color） */
+.tg-face svg { position: relative; z-index: 1; width: 12px; height: 12px; display: block; }
 /* 悬停 → 翻到反面；移开 → 翻回正面 */
 .tg-flip:hover, .tg-flip:focus-visible { transform: rotateY(180deg); }
 /* 点击 → 状态翻转并保持；已翻转时再悬停 → 翻回正面 */
 .tg-flip.is-flipped { transform: rotateY(180deg); }
 .tg-flip.is-flipped:hover, .tg-flip.is-flipped:focus-visible { transform: rotateY(360deg); }
 /* 按下瞬间淡一下，不碰 transform（避免和翻转动画抢属性） */
-.tg-flip:active .tg-face { opacity: .6; }
+.tg-flip:active .tg-face { opacity: .75; }
 
 /* ===== 统计卡片 ===== */
 /* 间距用 margin 而非 gap：兼容旧 Chromium 内核（搜狗等双核浏览器高速模式）
