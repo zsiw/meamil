@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.e0df5ceb.css">
+<link rel="stylesheet" href="/assets/admin.ec4c1b88.css">
 </head>
 <body>
 
@@ -25,6 +25,11 @@
         <div class="brand-name">Meamil 域名邮箱管理</div>
         <div class="brand-sub">域名邮箱管理后台 · Cloudflare Workers + D1</div>
       </div>
+    </div>
+    <!-- 密码登录 / 验证码登录 切换（暂为占位，功能后续实现） -->
+    <div class="login-tabs">
+      <span class="login-tab active" id="tab-password">密码登录</span>
+      <span class="login-tab" id="tab-code">验证码登录</span>
     </div>
     <input id="login-user" class="field" placeholder="请输入用户名" autocomplete="username">
     <input id="login-pass" class="field" type="password" placeholder="请输入密码" autocomplete="current-password">
@@ -865,7 +870,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.f879af59.js"></script>
+<script src="/assets/admin.184e8f50.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

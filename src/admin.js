@@ -2111,6 +2111,15 @@ function bind(){
   if ($('login-remember')) {
     $('login-remember').addEventListener('change', function(){ if (!this.checked) clearRemember(); });
   }
+  /* 登录方式切换：密码登录 / 验证码登录 —— 暂为占位，只切高亮，功能后续实现 */
+  var loginTabs = document.querySelectorAll('.login-tab');
+  for (var ti = 0; ti < loginTabs.length; ti++) {
+    loginTabs[ti].addEventListener('click', function(){
+      for (var tj = 0; tj < loginTabs.length; tj++) loginTabs[tj].classList.remove('active');
+      this.classList.add('active');
+    });
+  }
+
   /* 其他账号登录：Telegram 徽章，点击切换配色（悬停变色由 CSS 负责） */
   if ($('login-tg')) {
     var tgToggle = function(){ this.classList.toggle('is-on'); };
