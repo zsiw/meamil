@@ -26,7 +26,11 @@ a { color: var(--primary); text-decoration: none; }
 
 /* ===== 登录页 ===== */
 .login-wrap {
-  position: relative; display: flex; flex-direction: column; height: 100vh; align-items: center; justify-content: center;
+  position: relative; display: flex; flex-direction: column;
+  /* 移动端浏览器地址栏存在时，100vh 是「大视口」比实际看得见的区域高，
+     元素会被顶到可视区外；用 dvh 跟随可视区高度，不支持的老浏览器回退 100vh。 */
+  height: 100vh; height: 100dvh;
+  align-items: center; justify-content: center;
   background: linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 50%, #a5b4fc 100%); overflow: hidden;
 }
 /* 登录页脚注（位于登录卡片下方） */
@@ -208,7 +212,8 @@ input[type="radio"] { width: 15px; height: 15px; }
 @keyframes spin360 { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
 /* ===== 布局 ===== */
-.app { display: flex; height: 100vh; overflow: hidden; }
+.app { display: flex; height: 100vh; height: 100dvh; overflow: hidden; }
+/* 列表页分页条随 .app 底边固定：.table-wrap 内部滚动，分页条始终贴在可视区底部。 */
 .sidebar {
   width: 220px; background: #fff; border-right: 1px solid var(--border);
   display: flex; flex-direction: column; flex-shrink: 0;
