@@ -224,8 +224,34 @@ function closeConfirm(v){
 window.closeConfirm = closeConfirm;
 
 /* ---------- 登录 ---------- */
+/* 「记住我」：仅把账号/密码存在本机 localStorage，下次打开登录框自动填入。
+   取消勾选即清除。⚠ 仅图方便，非加密存储，介意者请不要勾选。 */
+var REMEMBER_KEY = 'meamil.remember';
+function saveRemember(){
+  try {
+    if ($('login-remember') && $('login-remember').checked) {
+      localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u: $('login-user').value.trim(), p: $('login-pass').value }));
+    } else {
+      localStorage.removeItem(REMEMBER_KEY);
+    }
+  } catch (e) {}
+}
+function clearRemember(){ try { localStorage.removeItem(REMEMBER_KEY); } catch (e) {} }
+function applyRemember(){
+  try {
+    var raw = localStorage.getItem(REMEMBER_KEY);
+    if (!raw) return;
+    var d = JSON.parse(raw);
+    if (d && d.u) {
+      $('login-user').value = d.u;
+      $('login-pass').value = d.p || '';
+      if ($('login-remember')) $('login-remember').checked = true;
+    }
+  } catch (e) {}
+}
+
 function hideBoot(){ var b = $('boot'); if (b) b.style.display = 'none'; }
-function showLogin(){ hideBoot(); $('login').style.display = 'flex'; $('app').classList.add('hidden'); loadCaptcha(); }
+function showLogin(){ hideBoot(); $('login').style.display = 'flex'; $('app').classList.add('hidden'); applyRemember(); loadCaptcha(); }
 function showApp(){ hideBoot(); $('login').style.display = 'none'; $('app').classList.remove('hidden'); }
 
 var PAGES = ['dashboard', 'mailboxes', 'emails', 'rules', 'domains', 'settings'];
@@ -260,6 +286,7 @@ async function doLogin(){
     }
     S.cfg = { mailTime: 'original' };
     $('login-captcha').value = '';
+    saveRemember();
     showApp();
     switchPage(initialPage());
     toast('登录成功');
@@ -2079,6 +2106,15 @@ function bind(){
   $('login-captcha').addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
   $('captcha-img').addEventListener('click', loadCaptcha);
   bindSpinRefresh($('captcha-refresh'), loadCaptcha);
+
+  /* 记住我：取消勾选即清除本地记录；忘记密码？暂为占位，无功能 */
+  if ($('login-remember')) {
+    $('login-remember').addEventListener('change', function(){ if (!this.checked) clearRemember(); });
+  }
+  /* 其他账号登录：Telegram 图标，点击切换正反面（悬停翻转由 CSS 负责） */
+  if ($('login-tg')) {
+    $('login-tg').addEventListener('click', function(){ this.classList.toggle('is-flipped'); });
+  }
 
   $('logout-btn').addEventListener('click', async function(){
     try { await api('/api/logout', { method: 'POST' }); } catch (e) {}

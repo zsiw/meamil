@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.629b6ba6.css">
+<link rel="stylesheet" href="/assets/admin.92f10495.css">
 </head>
 <body>
 
@@ -28,12 +28,36 @@
     </div>
     <input id="login-user" class="field" placeholder="请输入用户名" autocomplete="username">
     <input id="login-pass" class="field" type="password" placeholder="请输入密码" autocomplete="current-password">
+    <!-- 密码下方一行：左「记住我」/ 右「忘记密码？」 -->
+    <div class="login-extra">
+      <label class="remember-me" for="login-remember">
+        <input type="checkbox" id="login-remember" class="checkbox" checked>
+        <span>记住我</span>
+      </label>
+      <a href="javascript:void(0)" class="forgot-link" id="login-forgot" title="占位中，暂未开放">忘记密码？</a>
+    </div>
     <div class="captcha-row" id="captcha-row" style="display:none">
       <input id="login-captcha" class="field" placeholder="输入验证码" autocomplete="off" maxlength="6">
       <img id="captcha-img" class="captcha-img" alt="验证码" title="点击图片刷新">
       <button type="button" class="btn captcha-refresh btn-refresh" id="captcha-refresh" title="换一张"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
     </div>
-    <button class="btn btn-full" id="login-btn">登 录</button>
+    <!-- 登录按钮 + 右侧「其他账号登录」+ Telegram 图标（悬停/点击 3D 翻转） -->
+    <div class="login-action">
+      <button class="btn btn-full" id="login-btn">登 录</button>
+      <div class="login-other">
+        <span class="other-label">其他账号登录</span>
+        <button type="button" class="tg-flip" id="login-tg" title="Telegram 账号登录" aria-label="使用 Telegram 账号登录">
+          <span class="tg-flip-inner">
+            <span class="tg-face tg-front">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M23.91 3.79 20.3 20.84c-.25 1.21-.98 1.5-2 .94l-5.5-4.07-2.66 2.57c-.3.3-.55.56-1.1.56-.72 0-.6-.27-.84-.95L6.3 13.7l-5.45-1.7c-1.18-.35-1.19-1.16.26-1.75l21.26-8.2c.97-.43 1.9.24 1.53 1.73z"/></svg>
+            </span>
+            <span class="tg-face tg-back">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M23.91 3.79 20.3 20.84c-.25 1.21-.98 1.5-2 .94l-5.5-4.07-2.66 2.57c-.3.3-.55.56-1.1.56-.72 0-.6-.27-.84-.95L6.3 13.7l-5.45-1.7c-1.18-.35-1.19-1.16.26-1.75l21.26-8.2c.97-.43 1.9.24 1.53 1.73z"/></svg>
+            </span>
+          </span>
+        </button>
+      </div>
+    </div>
     <p class="hint" style="text-align:center">Meamil · Powered by CF Workers + D1</p>
   </div>
 </div>
@@ -850,7 +874,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.54849535.js"></script>
+<script src="/assets/admin.d8abc95f.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

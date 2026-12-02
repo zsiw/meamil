@@ -279,6 +279,69 @@ input[type="radio"] { width: 15px; height: 15px; }
   cursor: pointer; flex-shrink: 0; object-fit: cover; background: var(--primary-weak);
 }
 
+/* ===== 登录页：密码下方一行（左「记住我」/ 右「忘记密码？」） ===== */
+.login-extra {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 10px; font-size: 13px;
+}
+.remember-me {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-2); cursor: pointer; user-select: none; line-height: 1;
+}
+.remember-me .checkbox { margin: 0; width: 14px; height: 14px; cursor: pointer; }
+.remember-me:hover { color: var(--text-1); }
+.forgot-link {
+  color: var(--primary); font-size: 13px; cursor: pointer; border-radius: 4px;
+  transition: color .15s; line-height: 1;
+}
+.forgot-link:hover { color: var(--primary-hover); text-decoration: underline; }
+.forgot-link:active { opacity: .75; }
+.forgot-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* ===== 登录页：登录按钮 + 右侧「其他账号登录」+ Telegram 图标 ===== */
+.login-action { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.login-action .btn-full { width: auto; flex: 1; min-width: 0; margin-top: 0; }
+.login-other { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.other-label { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+
+/* Telegram 图标：鼠标移上去 / 点击后 3D 翻转（正反面配色互换） */
+.tg-flip {
+  width: 38px; height: 38px; padding: 0; border: none; background: none; cursor: pointer;
+  border-radius: 50%; perspective: 700px; flex-shrink: 0; -webkit-tap-highlight-color: transparent;
+}
+.tg-flip-inner {
+  position: relative; display: block; width: 100%; height: 100%;
+  transform-style: preserve-3d; transition: transform .6s cubic-bezier(.22,.72,.28,1);
+}
+.tg-face {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+}
+.tg-face svg { width: 19px; height: 19px; display: block; }
+/* 正面：Telegram 蓝底白飞机 */
+.tg-front {
+  background: linear-gradient(135deg, #2aabee 0%, #229ed9 100%); color: #fff;
+  box-shadow: 0 4px 12px rgba(34, 158, 217, .32);
+}
+/* 反面：白底蓝飞机（翻面后配色反转，强化“翻转”观感） */
+.tg-back {
+  background: #fff; color: #229ed9; border: 2px solid #229ed9;
+  box-shadow: 0 4px 12px rgba(34, 158, 217, .22); transform: rotateY(180deg);
+}
+/* 悬停 → 翻到反面；移开 → 翻回正面 */
+.tg-flip:hover .tg-flip-inner,
+.tg-flip:focus-visible .tg-flip-inner { transform: rotateY(180deg); }
+/* 点击 → 状态翻转并保持；已翻转时再悬停 → 翻回正面 */
+.tg-flip.is-flipped .tg-flip-inner { transform: rotateY(180deg); }
+.tg-flip.is-flipped:hover .tg-flip-inner,
+.tg-flip.is-flipped:focus-visible .tg-flip-inner { transform: rotateY(360deg); }
+/* 按下瞬间轻缩，和全局按钮手感一致 */
+.tg-flip:active .tg-flip-inner { scale: .92; }
+.tg-flip:focus-visible { outline: none; }
+.tg-flip:focus-visible .tg-face {
+  box-shadow: 0 0 0 3px rgba(100, 108, 255, .35), 0 0 12px rgba(100, 108, 255, .45);
+}
+
 /* ===== 统计卡片 ===== */
 /* 间距用 margin 而非 gap：兼容旧 Chromium 内核（搜狗等双核浏览器高速模式）
    及不支持 Grid 的环境，列间距 6+6=12px，行间距由子项下边距承担 */
