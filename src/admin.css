@@ -72,6 +72,8 @@ a { color: var(--primary); text-decoration: none; }
   font-size: 14px; outline: none; background: #fff; color: var(--text-1); transition: all .15s;
   font-family: inherit;
 }
+/* 登录页输入框（用户名/密码/验证码）统一 38px，不影响后台表单的 32px */
+.login-card .field { height: 38px; }
 .field:focus, .inp:focus, .sel:focus, .form-input:focus, .ta:focus {
   border-color: var(--primary); box-shadow: 0 0 0 3px rgba(100, 108, 255, .12);
 }
@@ -143,7 +145,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 }
 .link-btn:hover { color: var(--primary-hover); text-decoration: underline; }
 .captcha-refresh {
-  height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px;
+  height: 38px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px;
   background: #fff; color: var(--text-2); cursor: pointer;
 }
 .captcha-refresh:hover { border-color: var(--primary); color: var(--primary); }
@@ -290,7 +292,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 .captcha-row { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
 .captcha-row .field { flex: 1; margin-top: 0; }
 .captcha-img {
-  height: 32px; width: 120px; border: 1px solid var(--border); border-radius: 6px;
+  height: 38px; width: 120px; border: 1px solid var(--border); border-radius: 6px;
   cursor: pointer; flex-shrink: 0; object-fit: cover; background: var(--primary-weak);
 }
 
