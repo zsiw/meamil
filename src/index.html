@@ -874,11 +874,11 @@ function toggleSidebar(){
       if (_sb) _sb.classList.add('collapsed');
     }
   } catch (e) {}
-  // 折叠为图标时，用菜单文字作为悬停提示
+  // 菜单项补充无障碍名称（折叠为图标时读屏可用；悬停展开会显示文字，无需再叠加视觉 tooltip）
   try {
     document.querySelectorAll('.nav-item, .menu-item').forEach(function (it) {
       var lb = it.querySelector('.nav-label');
-      if (lb) it.setAttribute('title', lb.textContent.trim());
+      if (lb) it.setAttribute('aria-label', lb.textContent.trim());
     });
   } catch (e) {}
   var TITLES = {
