@@ -759,6 +759,17 @@ td.col-r .act { justify-content: center; }
   .modal, .modal.wide { width: auto; padding: 18px; }
   .stat-card .n { font-size: 22px; }
   .form-row { flex-direction: column; }
+  /* 纵向堆叠后 flex 主轴由「宽度」变成「高度」，子项的 flex:1（= flex-basis:0%）
+     会覆盖掉 .field/.btn 自带的 height:32px，控件塌缩到 min-height:auto 的内容高度（约 22px）。
+     改回按内容尺寸排布，保住控件自身的固定高度。 */
+  .form-row > *, .ru-duo > * { flex: 0 0 auto; }
   /* 搜索范围/显示数量 并排组：小屏改回纵向堆叠，避免数字输入框被挤压 */
   .ru-duo { flex-direction: column; gap: 12px; }
+
+  /* 系统设置「标签 | 控件 | 保存按钮」三列网格：窄屏下标签（nowrap）与按钮（nowrap）都不可压缩，
+     中间列被挤到只剩几十像素，单选项被硬折成 4~9 行，整体看着就是“挤压”。
+     小屏改成纵向堆叠，标签/选项自然换行；按钮保持与页面其它按钮一致的内容宽度。 */
+  .settings-row { grid-template-columns: 1fr; gap: 8px; align-items: stretch; }
+  .settings-row .settings-sub { white-space: normal; }
+  .settings-row .btn { justify-self: start; }
 }
