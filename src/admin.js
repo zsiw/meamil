@@ -1352,6 +1352,27 @@ function forceBlankLinks(html){
   });
 }
 
+/* 邮件正文进 iframe 前的“响应式收窄”（与 worker.js mailFrameDoc 同款）：
+   桌面邮件多为 600px 写死宽度，窄屏 iframe 装不下，会在 iframe 底部拖出横向滚动条。
+   压掉写死宽度 + 让不可断行内容折行：无横向滚动条、不裁内容、字号不变。
+   实测等比缩小方案会让正文从 14px 掉到 9px，不可读，故不用。纯 CSS，sandbox 不变。 */
+var MAIL_FRAME_STYLE =
+  '<style>' +
+  'img{max-width:100%!important;height:auto!important}' +
+  'table{max-width:100%!important;width:100%!important;border-spacing:0}' +
+  'td,th{max-width:100%!important;width:auto!important}' +
+  'pre{white-space:pre-wrap!important;word-break:break-all!important}' +
+  'div,p,td,th,a,span{overflow-wrap:anywhere;word-break:break-word}' +
+  'input,textarea,select,iframe,video{max-width:100%!important}' +
+  '</style>';
+
+function mailFrameDoc(html) {
+  var s = String(html == null ? '' : html);
+  return /<head[^>]*>/i.test(s)
+    ? s.replace(/<head[^>]*>/i, function (m) { return m + MAIL_FRAME_STYLE; })
+    : MAIL_FRAME_STYLE + s;
+}
+
 function renderMailView(){
   var m = S.viewMail || {};
   $('view-title').textContent = m.subject || '(无主题)';
@@ -1375,7 +1396,7 @@ function renderMailView(){
   f.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
   f.setAttribute('style', 'width:100%;height:420px;border:1px solid #eef0f3;border-radius:8px;background:#fff');
   old.parentNode.replaceChild(f, old);
-  f.srcdoc = body;
+  f.srcdoc = mailFrameDoc(body);
   $('view-raw-toggle').classList.toggle('active', S.viewMode === 'raw');
   $('view-text-toggle').classList.toggle('active', S.viewMode === 'text');
 }
