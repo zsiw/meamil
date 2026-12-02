@@ -320,18 +320,18 @@ input[type="radio"] { width: 15px; height: 15px; }
    未悬停：大圆 #f0f1fa / 小圆 #666ffe / tg 白色
    悬停 / 点击：大圆 #666ffe / 小圆 白色 / tg #666ffe （配色直接切换，无翻转动画） */
 .social.tg-badge {
-  position: relative; width: 32px; height: 32px; flex-shrink: 0;
+  position: relative; width: 28px; height: 28px; flex-shrink: 0;
   border-radius: 50%; background: #f0f1fa; color: #ffffff; transition: .2s;
 }
-/* 小圆：居中，直径为大圆的 54% */
+/* 小圆：居中，15px（与参考站 .social 里的 svg 图标同尺寸） */
 .tg-badge .tg-ring {
-  position: absolute; left: 50%; top: 50%; width: 54%; height: 54%;
+  position: absolute; left: 50%; top: 50%; width: 15px; height: 15px;
   border-radius: 50%; transform: translate(-50%, -50%);
   background: #666ffe; transition: .2s;
 }
 /* tg 图标：压在小圆正中（currentColor 取自 .tg-badge 的 color） */
 .tg-badge svg {
-  position: relative; z-index: 1; width: 12px; height: 12px; display: block;
+  position: relative; z-index: 1; width: 10px; height: 10px; display: block;
 }
 /* 悬停 / 点击后：配色直接反转 */
 .social.tg-badge:hover, .social.tg-badge:focus-visible, .social.tg-badge.is-on {
