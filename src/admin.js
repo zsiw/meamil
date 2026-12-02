@@ -2111,9 +2111,13 @@ function bind(){
   if ($('login-remember')) {
     $('login-remember').addEventListener('change', function(){ if (!this.checked) clearRemember(); });
   }
-  /* 其他账号登录：Telegram 图标，点击切换正反面（悬停翻转由 CSS 负责） */
+  /* 其他账号登录：Telegram 小图标，点击切换正反面（悬停翻转由 CSS 负责） */
   if ($('login-tg')) {
-    $('login-tg').addEventListener('click', function(){ this.classList.toggle('is-flipped'); });
+    var tgFlip = function(){ this.classList.toggle('is-flipped'); };
+    $('login-tg').addEventListener('click', function(){ tgFlip.call(this); });
+    $('login-tg').addEventListener('keydown', function(e){
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgFlip.call(this); }
+    });
   }
 
   $('logout-btn').addEventListener('click', async function(){
