@@ -26,9 +26,11 @@ a { color: var(--primary); text-decoration: none; }
 
 /* ===== 登录页 ===== */
 .login-wrap {
-  position: relative; display: flex; height: 100vh; align-items: center; justify-content: center;
+  position: relative; display: flex; flex-direction: column; height: 100vh; align-items: center; justify-content: center;
   background: linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 50%, #a5b4fc 100%); overflow: hidden;
 }
+/* 登录页脚注（位于登录卡片下方） */
+.login-foot { position: relative; text-align: center; margin: 14px 0 0; }
 .blob-1 {
   position: absolute; top: -220px; left: -160px; width: 680px; height: 680px; border-radius: 50%;
   background: linear-gradient(135deg, #818cf8, #646cff); opacity: .45;
@@ -52,7 +54,7 @@ a { color: var(--primary); text-decoration: none; }
 
 /* ===== 登录方式切换：密码登录 / 验证码登录（暂为占位，功能后续实现） =====
    样式与参考站一致：居中、34px 间距、激活项 #4a5fc1 加粗 + 24×3px 下划线条 */
-.login-tabs { display: flex; justify-content: center; margin-bottom: 26px; }
+.login-tabs { display: flex; justify-content: center; margin-bottom: 18px; }
 .login-tabs > :not(:last-child) { margin-right: 34px; }
 .login-tab {
   position: relative; font-size: 15px; color: var(--text-3); cursor: pointer;
@@ -74,6 +76,8 @@ a { color: var(--primary); text-decoration: none; }
 }
 /* 登录页输入框（用户名/密码/验证码）统一 38px，不影响后台表单的 32px */
 .login-card .field { height: 38px; }
+/* 登录页纵向节奏统一 18px：用户名→密码 */
+.login-card .field + .field { margin-top: 18px; }
 .field:focus, .inp:focus, .sel:focus, .form-input:focus, .ta:focus {
   border-color: var(--primary); box-shadow: 0 0 0 3px rgba(100, 108, 255, .12);
 }
@@ -126,7 +130,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 .btn-primary { background: var(--primary); color: #fff; }
 .btn-primary:hover { background: var(--primary-hover); }
 .btn-full {
-  width: 100%; height: 38px; border-radius: 6px; margin-top: 8px;
+  width: 100%; height: 38px; border-radius: 6px; margin-top: 0;
   background: linear-gradient(135deg, #646cff 0%, #818cf8 100%); color: #fff;
   font-size: 15px; font-weight: 500; border: none;
 }
@@ -289,7 +293,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 .greet-meta { font-size: 12px; color: var(--text-3); }
 
 /* ===== 登录验证码 ===== */
-.captcha-row { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+.captcha-row { display: flex; gap: 10px; align-items: center; margin-top: 18px; }
 .captcha-row .field { flex: 1; margin-top: 0; }
 .captcha-img {
   height: 38px; width: 120px; border: 1px solid var(--border); border-radius: 6px;
@@ -299,7 +303,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 /* ===== 登录页：密码下方一行（左「记住我」/ 右「忘记密码？」） ===== */
 .login-extra {
   display: flex; align-items: center; justify-content: space-between;
-  margin-top: 10px; font-size: 13px;
+  margin-top: 18px; font-size: 13px;
 }
 .remember-me {
   display: inline-flex; align-items: center; gap: 6px;
@@ -316,7 +320,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 .forgot-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* ===== 登录页：登录按钮（整行）+ 右下角「其他账号登录」+ Telegram 图标 ===== */
-.login-action { margin-top: 8px; }
+.login-action { margin-top: 18px; }
 .login-other {
   display: flex; align-items: center; justify-content: flex-end;
   gap: 8px; margin-top: 10px;
