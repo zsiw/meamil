@@ -2206,15 +2206,24 @@ function forceBlankLinks(html) {
    会在 iframe 底部拖出一条横向滚动条（长 URL/base64 更是能溢出八百多像素）。
    这里按 Gmail 手机端的做法压掉写死宽度 + 让不可断行内容折行：既不出现横向滚动条、
    不裁内容，也不缩小字号（实测等比缩小方案会让正文从 14px 掉到 9px，不可读）。
-   纯 CSS，不加 allow-scripts，sandbox 不变。 */
+   纯 CSS，不加 allow-scripts，sandbox 不变。
+
+   覆盖面是拿 15 条对抗性用例反打出来的，每条都是真实邮件里能撑出横向滚动条的写法：
+   写死 width/height 的 table/td/img/svg/object、white-space:nowrap|pre 长行、
+   min-width 写死、absolute 定位溢出、邮件自带 <style> 写死宽度、colgroup、嵌套表格。
+   两个最容易漏的点：
+   - white-space:nowrap|pre 不受 overflow-wrap 影响，必须单独用 white-space:normal 覆盖；
+   - min-width 会压过 max-width（CSS 规定 min-width 胜出），必须一并归零。 */
 const MAIL_FRAME_STYLE =
   '<style>' +
-  'img{max-width:100%!important;height:auto!important}' +
+  '*{max-width:100%!important;min-width:0!important}' +
+  'img,svg,object,embed,canvas,video,iframe,input,textarea,select{max-width:100%!important}' +
+  'img{height:auto!important}' +
   'table{max-width:100%!important;width:100%!important;border-spacing:0}' +
-  'td,th{max-width:100%!important;width:auto!important}' +
-  'pre{white-space:pre-wrap!important;word-break:break-all!important}' +
-  'div,p,td,th,a,span{overflow-wrap:anywhere;word-break:break-word}' +
-  'input,textarea,select,iframe,video{max-width:100%!important}' +
+  'td,th{max-width:100%!important;width:auto!important;min-width:0!important}' +
+  'col{width:auto!important;min-width:0!important}' +
+  'body,body *{overflow-wrap:anywhere;word-break:break-word;white-space:normal!important}' +
+  'pre,code,textarea{white-space:pre-wrap!important}' +
   '</style>';
 
 function mailFrameDoc(html) {

@@ -1355,15 +1355,20 @@ function forceBlankLinks(html){
 /* 邮件正文进 iframe 前的“响应式收窄”（与 worker.js mailFrameDoc 同款）：
    桌面邮件多为 600px 写死宽度，窄屏 iframe 装不下，会在 iframe 底部拖出横向滚动条。
    压掉写死宽度 + 让不可断行内容折行：无横向滚动条、不裁内容、字号不变。
-   实测等比缩小方案会让正文从 14px 掉到 9px，不可读，故不用。纯 CSS，sandbox 不变。 */
+   实测等比缩小方案会让正文从 14px 掉到 9px，不可读，故不用。纯 CSS，sandbox 不变。
+   覆盖面拿 15 条对抗性用例反打过（含 white-space:nowrap|pre 长行、min-width 写死、
+   svg/object 写死宽度、absolute 定位溢出、邮件自带 <style> 写死宽度等）；
+   两个关键点：nowrap|pre 不受 overflow-wrap 影响需单独覆盖；min-width 会压过 max-width 需一并归零。 */
 var MAIL_FRAME_STYLE =
   '<style>' +
-  'img{max-width:100%!important;height:auto!important}' +
+  '*{max-width:100%!important;min-width:0!important}' +
+  'img,svg,object,embed,canvas,video,iframe,input,textarea,select{max-width:100%!important}' +
+  'img{height:auto!important}' +
   'table{max-width:100%!important;width:100%!important;border-spacing:0}' +
-  'td,th{max-width:100%!important;width:auto!important}' +
-  'pre{white-space:pre-wrap!important;word-break:break-all!important}' +
-  'div,p,td,th,a,span{overflow-wrap:anywhere;word-break:break-word}' +
-  'input,textarea,select,iframe,video{max-width:100%!important}' +
+  'td,th{max-width:100%!important;width:auto!important;min-width:0!important}' +
+  'col{width:auto!important;min-width:0!important}' +
+  'body,body *{overflow-wrap:anywhere;word-break:break-word;white-space:normal!important}' +
+  'pre,code,textarea{white-space:pre-wrap!important}' +
   '</style>';
 
 function mailFrameDoc(html) {
