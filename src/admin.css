@@ -54,7 +54,7 @@ a { color: var(--primary); text-decoration: none; }
 
 /* ===== 登录方式切换：密码登录 / 验证码登录（暂为占位，功能后续实现） =====
    样式与参考站一致：居中、34px 间距、激活项 #4a5fc1 加粗 + 24×3px 下划线条 */
-.login-tabs { display: flex; justify-content: center; margin-bottom: 18px; }
+.login-tabs { display: flex; justify-content: center; margin-bottom: 6px; }
 .login-tabs > :not(:last-child) { margin-right: 34px; }
 .login-tab {
   position: relative; font-size: 15px; color: var(--text-3); cursor: pointer;
