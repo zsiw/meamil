@@ -93,7 +93,7 @@ let r = await call('/api/settings', { headers: H });
 eq(
   r.body.msGraph,
   { client_id: '', tenant_id: 'common', secret_masked: '', secret_set: false, refresh_token_masked: '', refresh_token_set: false },
-  'GET：msGraph 初始为空结构（租户缺省 common）'
+  'GET：msGraph 初始为空结构（租户固定 common）'
 );
 eq(r.body.telegramBot, { chat_id: '', token_masked: '', token_set: false }, 'GET：telegramBot 初始为空结构');
 
@@ -101,16 +101,18 @@ eq(r.body.telegramBot, { chat_id: '', token_masked: '', token_set: false }, 'GET
 r = await call('/api/settings', {
   method: 'POST',
   headers: H,
-  body: { msClientId: 'd3590ed6-52b3-4102-aeff-aad2292ab01c', msTenantId: 'common' },
+  body: { msClientId: 'd3590ed6-52b3-4102-aeff-aad2292ab01c' },
 });
-eq(r.status, 200, 'ms：Client ID / 租户保存成功');
+eq(r.status, 200, 'ms：Client ID 保存成功');
 eq(r.body.msGraph.client_id, 'd3590ed6-52b3-4102-aeff-aad2292ab01c', 'ms：client_id 回显');
-eq(r.body.msGraph.tenant_id, 'common', 'ms：tenant_id 回显');
+eq(r.body.msGraph.tenant_id, 'common', 'ms：tenant_id 固定为 common');
 
 r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientId: 'bad id!' } });
 eq(r.status, 400, 'ms：client_id 格式错误被拒绝');
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msTenantId: '租户' } });
-eq(r.status, 400, 'ms：tenant_id 格式错误被拒绝');
+// 租户已写死 common：msTenantId 字段被忽略，不再校验或保存
+r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientId: 'd3590ed6-52b3-4102-aeff-aad2292ab01c', msTenantId: 'consumers' } });
+eq(r.status, 200, 'ms：tenant_id 字段被忽略（写死 common）');
+eq(r.body.msGraph.tenant_id, 'common', 'ms：tenant_id 不随输入变化，恒为 common');
 
 // 私有应用：客户端机密可选，保存/掩码/留空不改/清除
 const MS_SECRET = 'MsSecr…6789';

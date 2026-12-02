@@ -457,7 +457,8 @@ function maskToken(token) {
 async function msGraphSettings(db) {
   return {
     client_id: await getSetting(db, 'ms_client_id', ''),
-    tenant_id: await getSetting(db, 'ms_tenant_id', '') || 'common',
+    // 租户固定 common（不再可配置）：个人与工作/学校账号均可登录
+    tenant_id: 'common',
     secret_masked: maskToken(await getSetting(db, 'ms_client_secret', '')),
     secret_set: !!(await getSetting(db, 'ms_client_secret', '')),
     refresh_token_masked: maskToken(await getSetting(db, 'ms_refresh_token', '')),
@@ -1634,20 +1635,15 @@ async function handleApi(request, env, url) {
       });
     }
     if (
-      body.msClientId !== undefined || body.msTenantId !== undefined ||
+      body.msClientId !== undefined ||
       body.msClientSecret !== undefined || body.msClientSecretClear !== undefined ||
       body.msRefreshToken !== undefined || body.msRefreshTokenClear !== undefined
     ) {
-      // 微软邮箱（Graph API）预留配置模块：公共 Client ID（机密留空）与自己注册的私有应用（带机密）都支持，租户缺省 common；只保存配置，不发起任何外部调用
+      // 微软邮箱（Graph API）预留配置模块：公共客户端（机密留空）与机密客户端（带机密）都支持；租户固定 common，不再可配置；只保存配置，不发起任何外部调用
       if (body.msClientId !== undefined) {
         const v = String(body.msClientId || '').trim();
         if (v && !/^[A-Za-z0-9-]{1,64}$/.test(v)) return json({ error: 'Client ID 格式不正确' }, 400);
         await setSetting(db, 'ms_client_id', v);
-      }
-      if (body.msTenantId !== undefined) {
-        const v = String(body.msTenantId || '').trim();
-        if (v && !/^[A-Za-z0-9.-]{1,64}$/.test(v)) return json({ error: '租户 ID 格式不正确（GUID 或 common / organizations / consumers / 域名）' }, 400);
-        await setSetting(db, 'ms_tenant_id', v);
       }
       if (body.msClientSecret !== undefined && String(body.msClientSecret || '').trim() !== '') {
         const v = String(body.msClientSecret || '').trim();

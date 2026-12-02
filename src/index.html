@@ -430,12 +430,11 @@
           <div class="panel">
             <div class="panel-head">微软邮箱设置（Graph API）</div>
             <div class="panel-body">
-              <div class="hint" style="margin:0 0 10px">预留配置：Microsoft Graph API 对接微软邮箱的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。<b>公共 Client ID</b>（微软一方应用，如 Office / Azure CLI，机密留空）和<b>自己注册的私有应用</b>（填客户端机密，单租户可填租户 ID）都兼容。</div>
+              <div class="hint" style="margin:0 0 10px">预留配置：Microsoft Graph API 对接微软邮箱的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。<b>公共客户端</b>（无需机密，桌面 / 移动 / CLI / SPA 等自己注册的应用，机密留空）和<b>机密客户端</b>（自己注册的 Web 应用，填客户端机密）都兼容。租户固定为 <b>common</b>（个人与工作 / 学校账号均可登录）。</div>
               <div class="settings-block">
                 <div class="settings-sub">应用凭据</div>
                 <div class="form-row">
-                  <input class="field" id="set-ms-client-id" placeholder="Client ID（公共：如 Office d3590ed6-…-aad2292ab01c；或自己注册的应用 ID）" autocomplete="off">
-                  <input class="field" id="set-ms-tenant-id" placeholder="租户 ID（可选，默认 common）" autocomplete="off">
+                  <input class="field" id="set-ms-client-id" placeholder="Client ID（应用程序 ID，公共或机密客户端均可）" autocomplete="off">
                 </div>
                 <input class="field" id="set-ms-client-secret" type="password" data-secret placeholder="客户端机密（可选：自己注册的私有应用才需要，公共 Client ID 留空）" autocomplete="off">
                 <input class="field" id="set-ms-refresh" type="password" data-secret placeholder="刷新令牌（Refresh Token）" autocomplete="off">

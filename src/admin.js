@@ -1925,7 +1925,6 @@ function updateKrLink(){
 /* ---- 预留配置模块：微软邮箱（Graph API）/ Telegram Bot —— 只保存配置，不发起任何外部调用 ---- */
 function fillMsGraph(m){
   $('set-ms-client-id').value = m.client_id || '';
-  $('set-ms-tenant-id').value = m.tenant_id || 'common';
   $('set-ms-client-secret').value = '';
   $('set-ms-client-secret').placeholder = m.secret_set ? ('客户端机密（已保存 ' + m.secret_masked + '，留空不修改）') : '客户端机密（可选：自己注册的私有应用才需要）';
   $('set-ms-refresh').value = '';
@@ -1938,7 +1937,6 @@ async function saveMsGraph(){
   try {
     var body = {
       msClientId: $('set-ms-client-id').value.trim(),
-      msTenantId: $('set-ms-tenant-id').value.trim(),
     };
     var sec = $('set-ms-client-secret').value.trim();
     if (sec) body.msClientSecret = sec;
