@@ -331,7 +331,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 }
 /* tg 图标：压在小圆正中（currentColor 取自 .tg-badge 的 color） */
 .tg-badge svg {
-  position: relative; z-index: 1; width: 10px; height: 10px; display: block;
+  position: relative; z-index: 1; width: 9px; height: 9px; display: block;
 }
 /* 悬停 / 点击后：配色直接反转 */
 .social.tg-badge:hover, .social.tg-badge:focus-visible, .social.tg-badge.is-on {
