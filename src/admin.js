@@ -2111,12 +2111,12 @@ function bind(){
   if ($('login-remember')) {
     $('login-remember').addEventListener('change', function(){ if (!this.checked) clearRemember(); });
   }
-  /* 其他账号登录：Telegram 小图标，点击切换正反面（悬停翻转由 CSS 负责） */
+  /* 其他账号登录：Telegram 徽章，点击切换配色（悬停变色由 CSS 负责） */
   if ($('login-tg')) {
-    var tgFlip = function(){ this.classList.toggle('is-flipped'); };
-    $('login-tg').addEventListener('click', function(){ tgFlip.call(this); });
+    var tgToggle = function(){ this.classList.toggle('is-on'); };
+    $('login-tg').addEventListener('click', function(){ tgToggle.call(this); });
     $('login-tg').addEventListener('keydown', function(e){
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgFlip.call(this); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgToggle.call(this); }
     });
   }
 

@@ -318,37 +318,28 @@ input[type="radio"] { width: 15px; height: 15px; }
 
 /* ===== Telegram 同心圆徽章：大圆 + 居中小圆 + 居中 tg 图标 =====
    未悬停：大圆 #f0f1fa / 小圆 #666ffe / tg 白色
-   悬停翻转：大圆 #666ffe / 小圆 白色 / tg #666ffe （整体配色反转） */
-.social.tg-flip {
+   悬停 / 点击：大圆 #666ffe / 小圆 白色 / tg #666ffe （配色直接切换，无翻转动画） */
+.social.tg-badge {
   position: relative; width: 32px; height: 32px; flex-shrink: 0;
-  perspective: 420px; transform-style: preserve-3d;
-  transition: transform .55s cubic-bezier(.22,.72,.28,1);
+  border-radius: 50%; background: #f0f1fa; color: #ffffff; transition: none;
 }
-.tg-face {
-  position: absolute; left: 0; top: 0; width: 100%; height: 100%;
-  border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  backface-visibility: hidden; -webkit-backface-visibility: hidden;
-  transition: opacity .2s;
-}
-/* 大圆 */
-.tg-front { background: #f0f1fa; color: #ffffff; transform: rotateY(0deg); }
-.tg-back  { background: #666ffe; color: #666ffe; transform: rotateY(180deg); }
 /* 小圆：居中，直径为大圆的 54% */
-.tg-ring {
+.tg-badge .tg-ring {
   position: absolute; left: 50%; top: 50%; width: 54%; height: 54%;
   border-radius: 50%; transform: translate(-50%, -50%);
+  background: #666ffe; transition: none;
 }
-.tg-front .tg-ring { background: #666ffe; }
-.tg-back  .tg-ring { background: #ffffff; }
-/* tg 图标：压在小圆正中（currentColor 取自 .tg-face 的 color） */
-.tg-face svg { position: relative; z-index: 1; width: 12px; height: 12px; display: block; }
-/* 悬停 → 翻到反面；移开 → 翻回正面 */
-.tg-flip:hover, .tg-flip:focus-visible { transform: rotateY(180deg); }
-/* 点击 → 状态翻转并保持；已翻转时再悬停 → 翻回正面 */
-.tg-flip.is-flipped { transform: rotateY(180deg); }
-.tg-flip.is-flipped:hover, .tg-flip.is-flipped:focus-visible { transform: rotateY(360deg); }
-/* 按下瞬间淡一下，不碰 transform（避免和翻转动画抢属性） */
-.tg-flip:active .tg-face { opacity: .75; }
+/* tg 图标：压在小圆正中（currentColor 取自 .tg-badge 的 color） */
+.tg-badge svg {
+  position: relative; z-index: 1; width: 12px; height: 12px; display: block; transition: none;
+}
+/* 悬停 / 点击后：配色直接反转 */
+.social.tg-badge:hover, .social.tg-badge:focus-visible, .social.tg-badge.is-on {
+  background: #666ffe; color: #666ffe;
+}
+.social.tg-badge:hover .tg-ring,
+.social.tg-badge:focus-visible .tg-ring,
+.social.tg-badge.is-on .tg-ring { background: #ffffff; }
 
 /* ===== 统计卡片 ===== */
 /* 间距用 margin 而非 gap：兼容旧 Chromium 内核（搜狗等双核浏览器高速模式）
