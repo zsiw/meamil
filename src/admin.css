@@ -758,8 +758,10 @@ td.col-r .act { justify-content: center; }
   table { white-space: nowrap; }
 
   /* 紧凑排版 */
-  .content { padding: 12px; }
-  .header { padding: 0 12px; }
+  .content { padding: 6px; }
+  .header { padding: 0 6px; }
+  .panel-head { padding: 8px; }
+  .panel-body { padding: 8px; }
   .header .title { font-size: 15px; }
   .modal, .modal.wide { width: auto; padding: 18px; }
   .stat-card .n { font-size: 22px; }
