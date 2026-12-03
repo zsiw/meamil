@@ -757,6 +757,9 @@ td.col-r .act { justify-content: center; }
 
   /* 表格横向滚动（纵向滚动已由 .table-wrap 统一处理） */
   table { white-space: nowrap; }
+  /* 单元格随面板内部间距一起收紧（td 12px -> 6px，th 0 12px -> 0 6px） */
+  td { padding: 6px; }
+  th { padding: 0 6px; }
 
   /* 紧凑排版 */
   .content { padding: 6px; }
