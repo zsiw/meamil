@@ -767,7 +767,7 @@ td.col-r .act { justify-content: center; }
   .panel-head { padding: 8px; }
   .panel-body { padding: 8px; }
   /* 面板内部横向间距随 panel-body 一起收到 8px（toolbar/table-wrap/pager 原为 16px） */
-  .toolbar { padding: 8px 8px 0; }
+  .toolbar { padding: 8px 8px 0; margin-bottom: 6px; }
   .table-wrap { margin: 0 8px; }
   .pager { padding: 0 8px 9px; }
   .header .title { font-size: 15px; }
