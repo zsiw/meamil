@@ -2211,15 +2211,19 @@ function forceBlankLinks(html) {
    覆盖面是拿 15 条对抗性用例反打出来的，每条都是真实邮件里能撑出横向滚动条的写法：
    写死 width/height 的 table/td/img/svg/object、white-space:nowrap|pre 长行、
    min-width 写死、absolute 定位溢出、邮件自带 <style> 写死宽度、colgroup、嵌套表格。
-   两个最容易漏的点：
+   三个最容易漏的点：
    - white-space:nowrap|pre 不受 overflow-wrap 影响，必须单独用 white-space:normal 覆盖；
-   - min-width 会压过 max-width（CSS 规定 min-width 胜出），必须一并归零。 */
+   - min-width 会压过 max-width（CSS 规定 min-width 胜出），必须一并归零；
+   - <table> 在 table-layout:auto（默认）下 max-width 只是“建议”，压不过内容撑出的
+     min-content 宽度（内联 width:600px 的嵌套 div/表格会把整条链顶到 600px），必须用
+     table-layout:fixed 把表格宽度硬锁到 width:100%，单元格内容才会真正折行收窄
+     （实测 Lazada 600px 营销邮件：不加 fixed 溢出 254px，加了归零且不裁内容）。 */
 const MAIL_FRAME_STYLE =
   '<style>' +
   '*{max-width:100%!important;min-width:0!important}' +
   'img,svg,object,embed,canvas,video,iframe,input,textarea,select{max-width:100%!important}' +
   'img{height:auto!important}' +
-  'table{max-width:100%!important;width:100%!important;border-spacing:0}' +
+  'table{max-width:100%!important;width:100%!important;border-spacing:0;table-layout:fixed!important}' +
   'td,th{max-width:100%!important;width:auto!important;min-width:0!important}' +
   'col{width:auto!important;min-width:0!important}' +
   'body,body *{overflow-wrap:anywhere;word-break:break-word;white-space:normal!important}' +
