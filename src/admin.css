@@ -245,7 +245,11 @@ input[type="radio"] { width: 15px; height: 15px; }
 
 /* ===== PC 端：侧边栏向左滑动折叠为「仅图标」，悬停时滑出展开（悬浮覆盖、不推开内容） ===== */
 @media (min-width: 961px) {
-  .sidebar { transition: width .25s ease, margin-right .25s ease; }
+  /* position/overflow 常驻：悬停时不再切换布局属性；overflow 裁掉展开中途的标签溢出 */
+  .sidebar {
+    position: relative; overflow: hidden;
+    transition: width .2s cubic-bezier(.2, .8, .2, 1), margin-right .2s cubic-bezier(.2, .8, .2, 1);
+  }
   /* 折叠态（未悬停）：仅显示菜单图标 */
   .sidebar.collapsed:not(:hover) { width: 60px; }
   .sidebar.collapsed:not(:hover) .nav-label,
@@ -258,7 +262,7 @@ input[type="radio"] { width: 15px; height: 15px; }
   /* 折叠态悬停：滑出完整菜单，覆盖在内容之上（负 margin 抵消宽度，主区不位移） */
   .sidebar.collapsed:hover {
     width: 220px; margin-right: -160px;
-    position: relative; z-index: 100; box-shadow: 4px 0 24px rgba(0, 0, 0, .14);
+    z-index: 100; box-shadow: 4px 0 24px rgba(0, 0, 0, .14);
   }
 }
 
