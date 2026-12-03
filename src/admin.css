@@ -431,7 +431,8 @@ input[type="radio"] { width: 15px; height: 15px; }
 .act-item .t { color: var(--text-3); width: 130px; flex-shrink: 0; text-align: right; }
 
 /* ===== 工具栏 ===== */
-.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; padding: 16px 16px 0; }
+.toolbar.flush { padding: 0; }
 .toolbar .grow { flex: 1; }
 .toolbar .count { color: var(--text-3); font-size: 13px; }
 .toolbar .count b { color: var(--text-1); }
@@ -762,6 +763,10 @@ td.col-r .act { justify-content: center; }
   .header { padding: 0 6px; }
   .panel-head { padding: 8px; }
   .panel-body { padding: 8px; }
+  /* 面板内部横向间距随 panel-body 一起收到 8px（toolbar/table-wrap/pager 原为 16px） */
+  .toolbar { padding: 8px 8px 0; }
+  .table-wrap { margin: 0 8px; }
+  .pager { padding: 0 8px 9px; }
   .header .title { font-size: 15px; }
   .modal, .modal.wide { width: auto; padding: 18px; }
   .stat-card .n { font-size: 22px; }

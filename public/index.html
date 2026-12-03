@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.d68115af.css">
+<link rel="stylesheet" href="/assets/admin.3a529446.css">
 </head>
 <body>
 
@@ -171,7 +171,7 @@
       <!-- 全部邮箱 -->
       <section id="page-mailboxes" class="hidden">
         <div class="panel">
-          <div class="toolbar" style="padding:16px 16px 0">
+          <div class="toolbar">
             <button class="btn btn-primary" id="mb-add">＋ 添加邮箱</button>
             <button class="btn btn-ghost" id="mb-random" title="批量随机生成邮箱与查询码">🎲 随机生成</button>
             <input class="inp search" id="mb-search" placeholder="搜索邮箱地址 / 查询码 / 规则名称">
@@ -213,7 +213,7 @@
       <!-- 规则管理 -->
       <section id="page-rules" class="hidden">
         <div class="panel">
-          <div class="toolbar" style="padding:16px 16px 0">
+          <div class="toolbar">
             <button class="btn btn-primary" id="ru-add">＋ 添加规则</button>
             <input class="inp search" id="ru-search" placeholder="搜索规则名称 / 发件人 / 收件人 / 正文">
             <button class="btn btn-ghost btn-refresh" id="ru-refresh" title="刷新"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>刷新</button>
@@ -248,7 +248,7 @@
       <!-- 全部邮件 -->
       <section id="page-emails" class="hidden">
         <div class="panel">
-          <div class="toolbar" style="padding:16px 16px 0">
+          <div class="toolbar">
             <input class="inp search" id="em-search" placeholder="发件人、主题、邮箱、域名" style="width:280px">
             <button class="btn btn-danger" id="em-delete" title="删除">删除</button>
             <button class="btn btn-danger" id="em-purge" title="邮件清除">邮件清除</button>
@@ -278,7 +278,7 @@
       <!-- 域名管理 -->
       <section id="page-domains" class="hidden">
         <div class="panel">
-          <div class="toolbar" style="padding:16px 16px 0">
+          <div class="toolbar">
             <button class="btn btn-primary" id="dm-add">＋ 添加托管域名</button>
             <input class="inp search" id="dm-search" placeholder="搜索域名 / 名称服务器">
             <select class="sel" id="dm-filter">
@@ -411,7 +411,7 @@
               <div class="settings-block">
                 <div class="settings-sub">规则内容</div>
                 <div class="hint" id="kr-summary" style="margin:0 0 10px">未设置规则（查看页默认显示最新 15 封纯文本）</div>
-                <div class="toolbar" style="padding:0">
+                <div class="toolbar flush">
                   <button class="btn btn-primary" id="kr-add">设置规则</button>
                   <button class="btn btn-danger" id="kr-delete" style="display:none">删除规则</button>
                   <div class="kr-link">
