@@ -220,7 +220,13 @@ input[type="radio"] { width: 15px; height: 15px; }
 }
 .logo {
   height: 50px; display: flex; align-items: center; gap: 12px; padding: 0 16px;
-  border-bottom: 1px solid #efeff2;
+  border-bottom: 1px solid #efeff2; position: relative;
+}
+/* logo 文字绝对定位（left:60 = 16 padding + 32 徽标 + 12 gap，与在流内视觉一致）：
+   折叠动画期间不参与布局，hover 时淡入代替弹出 */
+.logo-text {
+  position: absolute; left: 60px; top: 50%; transform: translateY(-50%);
+  white-space: nowrap; transition: opacity .15s ease;
 }
 .logo-badge {
   width: 32px; height: 32px; border-radius: 8px; background: linear-gradient(135deg, #8b93ff, #646cff);
@@ -247,7 +253,12 @@ input[type="radio"] { width: 15px; height: 15px; }
 .nav-item svg, .menu-item svg { width: 16px; height: 16px; flex-shrink: 0; }
 .menu-logout { margin-top: 10px; color: #d03050; }
 .menu-logout:hover { background: #fdeef0; color: #c0264a; }
-.sidebar-foot { padding: 14px 16px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+/* 页脚绝对定位贴底（与在流内视觉一致），折叠时零占位淡出，不弹字 */
+.sidebar-foot {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 14px 16px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3);
+  transition: opacity .15s ease;
+}
 .sidebar-foot a { color: var(--text-3); cursor: pointer; }
 .sidebar-foot a:hover { color: #d03050; }
 
@@ -260,11 +271,10 @@ input[type="radio"] { width: 15px; height: 15px; }
   }
   /* 折叠态（未悬停）：仅显示菜单图标 */
   .sidebar.collapsed:not(:hover) { width: 60px; }
-  /* 菜单标签淡出淡入（不切 display，动画期间零重排）；logo/页脚保持 display 切换 */
-  .sidebar.collapsed:not(:hover) .nav-label { opacity: 0; visibility: hidden; }
-  .sidebar.collapsed:not(:hover) .logo-name,
-  .sidebar.collapsed:not(:hover) .logo-sub,
-  .sidebar.collapsed:not(:hover) .sidebar-foot { display: none; }
+  /* 菜单标签/logo 文字/页脚全部淡出淡入（不切 display，动画期间零重排、零弹字） */
+  .sidebar.collapsed:not(:hover) .nav-label,
+  .sidebar.collapsed:not(:hover) .logo-text,
+  .sidebar.collapsed:not(:hover) .sidebar-foot { opacity: 0; visibility: hidden; }
   .sidebar.collapsed:not(:hover) .logo { justify-content: center; padding: 0; gap: 0; }
   .sidebar.collapsed:not(:hover) .nav-item,
   .sidebar.collapsed:not(:hover) .menu-item { justify-content: center; padding: 0; gap: 0; }
