@@ -87,8 +87,8 @@ for (const t of sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table
 hasAll(tables.settings, ['key', 'value'], 'settings 列齐全');
 hasAll(tables.domains, ['id', 'domain', 'status', 'created_at', 'nameservers', 'cf_zone_id', 'active', 'route_status', 'https_on'], 'domains 列齐全');
 hasAll(tables.mailboxes, ['id', 'address', 'status', 'created_at', 'query_code'], 'mailboxes 列齐全（含 query_code）');
-hasAll(tables.rules, ['id', 'name', 'sender', 'recipient', 'body', 'match_type', 'status', 'created_at', 'search_scope', 'show_count', 'show_mode', 'block_list', 'show_chars'], 'rules 列齐全');
-hasAll(tables.key_rules, ['id', 'sender', 'recipient', 'body', 'match_type', 'status', 'created_at', 'search_scope', 'show_count', 'show_mode', 'block_list', 'show_chars'], 'key_rules 列齐全');
+hasAll(tables.rules, ['id', 'name', 'sender', 'recipient', 'body', 'subject', 'match_type', 'status', 'created_at', 'search_scope', 'show_count', 'show_mode', 'block_list', 'show_chars'], 'rules 列齐全（含 subject）');
+hasAll(tables.key_rules, ['id', 'sender', 'recipient', 'body', 'subject', 'match_type', 'status', 'created_at', 'search_scope', 'show_count', 'show_mode', 'block_list', 'show_chars'], 'key_rules 列齐全（含 subject）');
 hasAll(tables.emails, ['id', 'mailbox', 'from_name', 'from_addr', 'to_addr', 'subject', 'preview', 'body_html', 'body_text', 'received_at', 'raw_src'], 'emails 列齐全（含 raw_src）');
 hasAll(tables.activity, ['id', 'type', 'detail', 'created_at'], 'activity 列齐全');
 hasAll(tables.mailbox_rules, ['mailbox_id', 'rule_id'], 'mailbox_rules 列齐全');

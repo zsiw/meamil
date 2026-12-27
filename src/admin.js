@@ -264,6 +264,9 @@ function initialPage(){
 async function loadCaptcha(){
   try {
     var r = await api('/api/captcha');
+    // 第三方登录入口显隐（当前仅 Telegram）
+    var other = document.querySelector('.login-other');
+    if (other) other.style.display = (r && r.telegramLogin) ? '' : 'none';
     if (!r || !r.enabled) { S.captchaEnabled = false; $('captcha-row').style.display = 'none'; return; }
     S.captchaEnabled = true;
     S.captchaToken = r.token;
@@ -797,7 +800,7 @@ async function loadRules(){
 
 function renderRules(items){
   var html = '';
-  if (!items.length) html = '<tr><td colspan="8"><div class="empty">暂无规则</div></td></tr>';
+  if (!items.length) html = '<tr><td colspan="9"><div class="empty">暂无规则</div></td></tr>';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var checked = S.ruSel[it.id] ? ' checked' : '';
@@ -807,6 +810,7 @@ function renderRules(items){
       '<td>' + esc(it.name) + mtTag + '</td>' +
       '<td>' + esc(ruleVal(it.sender)) + '</td>' +
       '<td>' + esc(ruleVal(it.recipient)) + '</td>' +
+      '<td>' + esc(ruleVal(it.subject)) + '</td>' +
       '<td>' + esc(ruleVal(it.body)) + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
@@ -920,6 +924,7 @@ function openRuAdd(){
   $('ru-name').value = '';
   $('ru-sender').value = '';
   $('ru-recipient').value = '';
+  $('ru-subject').value = '';
   $('ru-body').value = '';
   var mr = document.querySelectorAll('input[name="ru-match"]');
   for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === 'equal');
@@ -952,6 +957,7 @@ function openRuEdit(id){
   $('ru-name').value = it.name || '';
   $('ru-sender').value = it.sender || '';
   $('ru-recipient').value = it.recipient || '';
+  $('ru-subject').value = it.subject || '';
   $('ru-body').value = it.body || '';
   var mr = document.querySelectorAll('input[name="ru-match"]');
   for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === (it.match_type === 'equal' ? 'equal' : 'contains'));
@@ -994,27 +1000,29 @@ function parseRuleLines(text, sep){
     while (sep && trimmed.length >= sep.length && trimmed.slice(-sep.length) === sep) trimmed = trimmed.slice(0, -sep.length);
     if (!trimmed.trim()) continue;
     var p = trimmed.split(sep);
+    // 列格式：名称|发件人|收件人|主题|正文|匹配方式|启用状态|搜索范围|显示数量|显示方式|屏蔽清单|显示字符数
     var it = {
       name: (p[0] || '').trim(),
       sender: ruEmpty(p[1]),
       recipient: ruEmpty(p[2]),
-      body: ruEmpty(p[3]),
-      match_type: (p[4] || '').trim() || 'equal', // 留空默认等值
+      subject: ruEmpty(p[3]),
+      body: ruEmpty(p[4]),
+      match_type: (p[5] || '').trim() || 'equal', // 留空默认等值
       line: lines[i]
     };
     // 可选续列（与导出格式一致，缺省用弹窗/服务端默认值）：
     // 启用状态 / 搜索范围 / 显示数量 / 显示方式 / 屏蔽清单 / 显示字符数
-    var st = ruEmpty(p[5]);
+    var st = ruEmpty(p[6]);
     if (st) it.status = (st === '0' || st === '停用' || st === '禁用') ? 0 : 1;
-    var ss = ruEmpty(p[6]);
+    var ss = ruEmpty(p[7]);
     if (ss && isFinite(parseInt(ss, 10))) it.search_scope = parseInt(ss, 10);
-    var sc = ruEmpty(p[7]);
+    var sc = ruEmpty(p[8]);
     if (sc && isFinite(parseInt(sc, 10))) it.show_count = parseInt(sc, 10);
-    var sm = ruEmpty(p[8]);
+    var sm = ruEmpty(p[9]);
     if (sm) it.show_mode = sm.toLowerCase() === 'html' ? 'html' : 'text';
-    var bl = ruEmpty(p[9]);
+    var bl = ruEmpty(p[10]);
     if (bl) it.block_list = bl; // JSON：[{start,end}]，无则 -
-    var shc = ruEmpty(p[10]);
+    var shc = ruEmpty(p[11]);
     if (shc && isFinite(parseInt(shc, 10))) it.show_chars = parseInt(shc, 10);
     items.push(it);
   }
@@ -1028,13 +1036,13 @@ function updateRuBatchHint(){
   var sep = ruSepChar();
   var s = sep === '\t' ? '⇥' : (sep || '<分隔符>');
   ta.placeholder = '每行一条规则，字段用「' + s + '」分隔：\n' +
-    '规则名称' + s + '发件人' + s + '收件人' + s + '正文' + s + '匹配方式' + s + '启用状态' + s + '搜索范围' + s + '显示数量' + s + '显示方式' + s + '屏蔽清单' + s + '显示字符数\n' +
-    '前 5 列必填（匹配方式留空默认等值；等值=条件全部满足，包含=任一满足）；后 6 列可选，缺省用弹窗默认值，旧 5 列格式照常兼容\n' +
+    '规则名称' + s + '发件人' + s + '收件人' + s + '主题' + s + '正文' + s + '匹配方式' + s + '启用状态' + s + '搜索范围' + s + '显示数量' + s + '显示方式' + s + '屏蔽清单' + s + '显示字符数\n' +
+    '前 6 列必填（匹配方式留空默认等值；等值=条件全部满足，包含=任一满足）；后 6 列可选，缺省用弹窗默认值\n' +
     '启用状态填：启用/停用；显示方式填：纯文本/HTML；屏蔽清单为 JSON，如 [{"start":"a","end":"b"}]，无则 -\n' +
-    '发件人/收件人/正文为空：写 - 或直接留空\n' +
-    '正文多关键词用 | 分隔\n' +
+    '发件人/收件人/主题/正文为空：写 - 或直接留空\n' +
+    '主题/正文多关键词用 | 分隔\n' +
     '示例：\n' +
-    '注册确认' + s + 'noreply@example.com' + s + '-' + s + '激活|验证' + s + '等值' + s + '启用' + s + '5' + s + '1' + s + '纯文本' + s + '-' + s + '500';
+    '注册确认' + s + 'noreply@example.com' + s + '-' + s + '订单' + s + '激活|验证' + s + '等值' + s + '启用' + s + '5' + s + '1' + s + '纯文本' + s + '-' + s + '500';
 }
 
 async function saveBatchRules(text, resultEl){
@@ -1070,6 +1078,7 @@ async function saveRule(){
   var name = $('ru-name').value.trim();
   var sender = $('ru-sender').value.trim();
   var recipient = $('ru-recipient').value.trim();
+  var subject = $('ru-subject').value.trim();
   var body = $('ru-body').value.trim();
   var matchEl = document.querySelector('input[name="ru-match"]:checked');
   var match_type = matchEl ? matchEl.value : 'contains';
@@ -1080,7 +1089,7 @@ async function saveRule(){
   var smEl = document.querySelector('input[name="ru-show-mode"]:checked');
   var show_mode = smEl ? smEl.value : 'text';
   var block_list = getRuBlockList();
-  var payload = { name: name, sender: sender, recipient: recipient, body: body, match_type: match_type, status: status, search_scope: search_scope, show_count: show_count, show_mode: show_mode, block_list: block_list, show_chars: show_chars };
+  var payload = { name: name, sender: sender, recipient: recipient, subject: subject, body: body, match_type: match_type, status: status, search_scope: search_scope, show_count: show_count, show_mode: show_mode, block_list: block_list, show_chars: show_chars };
   try {
     if (S.editingRuId) {
       await api('/api/rules/' + S.editingRuId, { method: 'PUT', body: payload });
@@ -1149,11 +1158,12 @@ function doExportRules(){
       blk = it.block_list ? (typeof it.block_list === 'string' ? it.block_list : JSON.stringify(it.block_list)) : '';
     } catch (e) { blk = ''; }
     if (blk === '[]') blk = '';
-    // 全量导出（11 列）：规则名称/发件人/收件人/正文/匹配方式/启用状态/搜索范围/显示数量/显示方式/屏蔽清单/显示字符数
+    // 全量导出（12 列）：规则名称/发件人/收件人/主题/正文/匹配方式/启用状态/搜索范围/显示数量/显示方式/屏蔽清单/显示字符数
     lines.push([
       it.name,
       ruleVal(it.sender),
       ruleVal(it.recipient),
+      ruleVal(it.subject),
       ruleVal(it.body),
       it.match_type === 'equal' ? '等值' : '包含',
       it.status ? '启用' : '停用',
@@ -1842,6 +1852,7 @@ function openKrSetting(){
   $('kr-modal-title').textContent = it ? '编辑收码规则' : '设置收码规则';
   $('kr-sender').value = it ? (it.sender || '') : '';
   $('kr-recipient').value = it ? (it.recipient || '') : '';
+  $('kr-subject').value = it ? (it.subject || '') : '';
   $('kr-body').value = it ? (it.body || '') : '';
   var mr = document.querySelectorAll('input[name="kr-match"]');
   var want = it && it.match_type === 'contains' ? 'contains' : 'equal';
@@ -1857,13 +1868,14 @@ function openKrSetting(){
 async function saveKeyRule(){
   var sender = $('kr-sender').value.trim();
   var recipient = $('kr-recipient').value.trim();
+  var subject = $('kr-subject').value.trim();
   var body = $('kr-body').value.trim();
   var matchEl = document.querySelector('input[name="kr-match"]:checked');
   var match_type = matchEl ? matchEl.value : 'contains';
   var show_chars = parseInt($('kr-show-chars').value, 10) || 500;
   var disp = getKrDisplay();
   var block_list = getKrBlockList();
-  var payload = { sender: sender, recipient: recipient, body: body, match_type: match_type, search_scope: disp.search_scope, show_count: disp.show_count, show_mode: disp.show_mode, block_list: block_list, show_chars: show_chars };
+  var payload = { sender: sender, recipient: recipient, subject: subject, body: body, match_type: match_type, search_scope: disp.search_scope, show_count: disp.show_count, show_mode: disp.show_mode, block_list: block_list, show_chars: show_chars };
   try {
     if (krRule) {
       await api('/api/keyRules/' + krRule.id, { method: 'PUT', body: payload });
@@ -1906,6 +1918,7 @@ async function loadSettings(){
     $('set-apikey').value = (d.recvApi && d.recvApi.key) || '';
     updateKrLink();
     fillTelegramBot(d.telegramBot || {});
+    fillTelegramLogin(d.telegramLogin || {});
     S.cfConfigured = !!(d.cf && d.cf.configured);
     S.cfToken = (d.cf && d.cf.token) || '';
     S.cfMasked = (d.cf && d.cf.masked) || '';
@@ -1972,6 +1985,54 @@ function updateKrLink(){
     a.href = '#';
     a.setAttribute('data-empty', '1');
   }
+}
+
+/* ---- 第三方账号登录：Telegram 登录（滑动开关 + Bot 用户名/Token 配置；登录对接后续实现） ---- */
+function updateTgLoginSwitch(){
+  var on = $('set-tglogin').classList.contains('on');
+  $('set-tglogin-text').textContent = on ? '已开启' : '已关闭';
+  $('set-tglogin-text').style.color = on ? '#00a854' : '#86909c';
+}
+function fillTelegramLogin(t){
+  $('set-tglogin').classList.toggle('on', !!t.enabled);
+  updateTgLoginSwitch();
+  $('set-tglogin-bot').value = t.bot || '';
+  $('set-tglogin-token').value = '';
+  $('set-tglogin-token').placeholder = t.token_set ? ('Bot Token（已保存 ' + t.token_masked + '，留空不修改）') : 'Bot Token（123456789:AAF… 格式）';
+  $('set-tglogin-clear').style.display = t.token_set ? '' : 'none';
+}
+async function toggleTgLogin(){
+  var el = $('set-tglogin');
+  if (el.classList.contains('busy')) return;
+  var target = el.classList.contains('on') ? 0 : 1;
+  el.classList.toggle('on', target === 1);
+  updateTgLoginSwitch();
+  el.classList.add('busy');
+  try {
+    await api('/api/settings', { method: 'POST', body: { tgLoginEnabled: target ? 1 : 0 } });
+    toast(target ? 'Telegram 登录已开启' : 'Telegram 登录已关闭');
+  } catch (e) {
+    el.classList.toggle('on', target !== 1);
+    updateTgLoginSwitch();
+  }
+  el.classList.remove('busy');
+}
+async function saveTelegramLogin(){
+  try {
+    var body = { tgLoginBot: $('set-tglogin-bot').value.trim() };
+    var tok = $('set-tglogin-token').value.trim();
+    if (tok) body.tgLoginBotToken = tok;
+    var r = await api('/api/settings', { method: 'POST', body: body });
+    if (r && r.telegramLogin) fillTelegramLogin(r.telegramLogin);
+    toast('Telegram 登录设置已保存');
+  } catch (e) {}
+}
+async function clearTgLoginToken(){
+  try {
+    var r = await api('/api/settings', { method: 'POST', body: { tgLoginBotTokenClear: '1' } });
+    if (r && r.telegramLogin) fillTelegramLogin(r.telegramLogin);
+    toast('Bot Token 已清除');
+  } catch (e) {}
 }
 
 /* ---- 预留配置模块：Telegram Bot —— 只保存配置，不发起任何外部调用 ---- */
@@ -2091,17 +2152,9 @@ function bind(){
   $('captcha-img').addEventListener('click', loadCaptcha);
   bindSpinRefresh($('captcha-refresh'), loadCaptcha);
 
-  /* 记住我：取消勾选即清除本地记录；忘记密码？暂为占位，无功能 */
+  /* 记住我：取消勾选即清除本地记录 */
   if ($('login-remember')) {
     $('login-remember').addEventListener('change', function(){ if (!this.checked) clearRemember(); });
-  }
-  /* 登录方式切换：密码登录 / 验证码登录 —— 暂为占位，只切高亮，功能后续实现 */
-  var loginTabs = document.querySelectorAll('.login-tab');
-  for (var ti = 0; ti < loginTabs.length; ti++) {
-    loginTabs[ti].addEventListener('click', function(){
-      for (var tj = 0; tj < loginTabs.length; tj++) loginTabs[tj].classList.remove('active');
-      this.classList.add('active');
-    });
   }
 
   /* 其他账号登录：Telegram 徽章，点击切换配色（悬停变色由 CSS 负责） */
@@ -2345,6 +2398,9 @@ function bind(){
   $('set-apikey').addEventListener('input', updateKrLink);
   $('set-tg-save').addEventListener('click', saveTelegramBot);
   $('set-tg-clear').addEventListener('click', clearTgToken);
+  $('set-tglogin').addEventListener('click', toggleTgLogin);
+  $('set-tglogin-save').addEventListener('click', saveTelegramLogin);
+  $('set-tglogin-clear').addEventListener('click', clearTgLoginToken);
   /* 收码规则（系统设置卡片） */
   $('kr-add').addEventListener('click', openKrSetting);
   $('kr-modal-save').addEventListener('click', saveKeyRule);

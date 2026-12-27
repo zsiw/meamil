@@ -26,20 +26,16 @@
         <div class="brand-sub">域名邮箱管理后台 · Cloudflare Workers + D1</div>
       </div>
     </div>
-    <!-- 密码登录 / 验证码登录 切换（暂为占位，功能后续实现） -->
-    <div class="login-tabs">
-      <span class="login-tab active" id="tab-password">密码登录</span>
-      <span class="login-tab" id="tab-code">验证码登录</span>
-    </div>
+    <label class="field-label" for="login-user">用户名</label>
     <input id="login-user" class="field" placeholder="请输入用户名" autocomplete="username">
+    <label class="field-label" for="login-pass">密码</label>
     <input id="login-pass" class="field" type="password" placeholder="请输入密码" autocomplete="current-password">
-    <!-- 密码下方一行：左「记住我」/ 右「忘记密码？」 -->
+    <!-- 密码下方：「记住我」 -->
     <div class="login-extra">
       <label class="remember-me" for="login-remember">
         <input type="checkbox" id="login-remember" class="checkbox" checked>
         <span>记住我</span>
       </label>
-      <a href="javascript:void(0)" class="forgot-link" id="login-forgot" title="占位中，暂未开放">忘记密码？</a>
     </div>
     <div class="captcha-row" id="captcha-row" style="display:none">
       <input id="login-captcha" class="field" placeholder="输入验证码" autocomplete="off" maxlength="6">
@@ -215,7 +211,7 @@
         <div class="panel">
           <div class="toolbar">
             <button class="btn btn-primary" id="ru-add">＋ 添加规则</button>
-            <input class="inp search" id="ru-search" placeholder="搜索规则名称 / 发件人 / 收件人 / 正文">
+            <input class="inp search" id="ru-search" placeholder="搜索规则名称 / 发件人 / 收件人 / 主题 / 正文">
             <button class="btn btn-ghost btn-refresh" id="ru-refresh" title="刷新"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>刷新</button>
             <button class="btn btn-danger" id="ru-delete" title="删除选中">删除</button>
             <button class="btn btn-ghost" id="ru-export" title="导出勾选的规则（自定分隔符，默认 Tab）">📄 导出选中</button>
@@ -230,6 +226,7 @@
                   <th>规则名称</th>
                   <th>发件人匹配</th>
                   <th>收件人匹配</th>
+                  <th>主题匹配</th>
                   <th>正文匹配</th>
                   <th class="col-c">状态</th>
                   <th class="col-c">添加时间</th>
@@ -347,6 +344,32 @@
             </div>
           </div>
           <div class="panel">
+            <div class="panel-head">第三方账号登录</div>
+            <div class="panel-body">
+              <div class="hint" style="margin:0 0 10px">开启后，登录页右下角「其他账号登录」将显示对应的第三方登录入口（当前支持 Telegram）。凭据仅存于本站数据库，接口只返回掩码；实际登录对接后续实现。</div>
+              <div class="settings-block">
+                <div class="switch-row">
+                  <div>
+                    <div class="switch-label">Telegram 登录</div>
+                    <div class="hint" style="margin:2px 0 0">开启后登录页显示 Telegram 登录入口；关闭则隐藏。</div>
+                  </div>
+                  <div class="radio-line" style="gap:10px">
+                    <div class="switch" id="set-tglogin" title="点击切换"><div class="knob"></div></div>
+                    <span id="set-tglogin-text" style="font-weight:600;min-width:44px">已关闭</span>
+                  </div>
+                </div>
+                <div class="settings-sub">Telegram 配置</div>
+                <input class="field" id="set-tglogin-bot" placeholder="Bot 用户名（@your_bot 或 your_bot，向 @BotFather 发送 /newbot 创建）" autocomplete="off">
+                <input class="field" id="set-tglogin-token" type="password" data-secret placeholder="Bot Token（123456789:AAF… 格式，用于校验登录签名）" autocomplete="off">
+                <div class="hint">需在 @BotFather 里用 /setdomain 绑定本站域名；Bot Token 仅保存在本站数据库、接口只返回掩码，输入框留空保存 = 不修改，点「清除 Token」删除。</div>
+                <div style="display:flex;gap:10px">
+                  <button class="btn btn-danger" id="set-tglogin-clear" style="display:none">清除 Token</button>
+                  <button class="btn btn-primary" id="set-tglogin-save" style="margin-left:auto">保存 Telegram 登录设置</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
             <div class="panel-head">邮件设置</div>
             <div class="panel-body">
               <div class="settings-block">
@@ -407,7 +430,7 @@
           <div class="panel">
             <div class="panel-head">全收件设置（用key查看所有邮件）</div>
             <div class="panel-body">
-              <div class="hint" style="margin:0 0 10px">仅作用于 key 接码入口的查看页面（根路径带收码凭据访问）：<b>默认显示最新 15 封纯文本</b>（日期时间 | 发件地址 -&gt; 收件地址 | 正文，text/plain 原样输出，字体与字体大小不变）；<b>设置规则后按规则显示</b>——发件人 / 收件人 / 正文都支持多关键词（用 | 分隔，任一命中），屏蔽清单可设多个组合。其余收码 API 功能一律不变。</div>
+              <div class="hint" style="margin:0 0 10px">仅作用于 key 接码入口的查看页面（根路径带收码凭据访问）：<b>默认显示最新 15 封纯文本</b>（日期时间 | 发件地址 -&gt; 收件地址 | 正文，text/plain 原样输出，字体与字体大小不变）；<b>设置规则后按规则显示</b>——发件人 / 收件人 / 主题 / 正文都支持多关键词（用 | 分隔，任一命中），屏蔽清单可设多个组合。其余收码 API 功能一律不变。</div>
               <div class="settings-block">
                 <div class="settings-sub">规则内容</div>
                 <div class="hint" id="kr-summary" style="margin:0 0 10px">未设置规则（查看页默认显示最新 15 封纯文本）</div>
@@ -709,13 +732,14 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
         <div class="ru-row"><span class="ru-lab">名称</span><input class="field" id="ru-name" placeholder="规则名称（必填，不可与已有重名）"></div>
         <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="ru-sender" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
         <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="ru-recipient" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
+        <div class="ru-row"><span class="ru-lab">主题</span><input class="field" id="ru-subject" placeholder="匹配主题关键字，多个用 | 分隔"></div>
         <div class="ru-row"><span class="ru-lab">正文</span><input class="field" id="ru-body" placeholder="多关键词用 | 分隔"></div>
         <div class="radio-line" style="margin-top:12px">
           <span>匹配方式</span>
           <label><input type="radio" name="ru-match" value="contains"> 包含</label>
           <label><input type="radio" name="ru-match" value="equal" checked> 等值</label>
         </div>
-        <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/正文多关键词都用 | 分隔。</div>
+        <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/主题/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/主题/正文多关键词都用 | 分隔。</div>
         <div class="ru-duo">
           <div class="ru-duo-item">
             <div class="ru-row"><span class="ru-lab ru-lab-wide">搜索范围</span><input class="field" id="ru-search-scope" type="number" min="1" step="1" value="5"></div>
@@ -750,8 +774,8 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
           <label><input type="radio" name="ru-sep" value="custom"> 自定义</label>
         </div>
         <input class="field" id="ru-sep-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
-        <textarea class="ta" id="ru-batch-text" rows="8" placeholder="每行一条规则，字段用所选分隔符分隔：&#10;规则名称<分隔符>发件人<分隔符>收件人<分隔符>正文<分隔符>匹配方式&#10;匹配方式填：包含 或 等值（留空默认等值；等值=条件全部满足，包含=任一满足）&#10;正文多关键词用 | 分隔&#10;示例（Tab 分隔）：&#10;注册确认⇥noreply@example.com⇥-⇥激活|验证⇥等值"></textarea>
-        <div class="hint">格式：规则名称分隔符发件人分隔符收件人分隔符正文分隔符匹配方式（按所选分隔符分隔），可选续列：启用状态 / 搜索范围 / 显示数量 / 显示方式 / 屏蔽清单 / 显示字符数（与导出格式一致，缺省用弹窗默认值，旧 5 列照常兼容）。<b>发件人/收件人/正文为空：写 - 或直接留空都可以</b>（导出时空值也是 -），但至少填一项；匹配方式留空默认等值（<b>等值=条件全部满足，包含=任一满足</b>，条件内均为关键字包含匹配）。</div>
+        <textarea class="ta" id="ru-batch-text" rows="8" placeholder="每行一条规则，字段用所选分隔符分隔：&#10;规则名称<分隔符>发件人<分隔符>收件人<分隔符>主题<分隔符>正文<分隔符>匹配方式&#10;匹配方式填：包含 或 等值（留空默认等值；等值=条件全部满足，包含=任一满足）&#10;主题/正文多关键词用 | 分隔&#10;示例（Tab 分隔）：&#10;注册确认⇥noreply@example.com⇥-⇥订单⇥激活|验证⇥等值"></textarea>
+        <div class="hint">格式：规则名称分隔符发件人分隔符收件人分隔符主题分隔符正文分隔符匹配方式（按所选分隔符分隔），可选续列：启用状态 / 搜索范围 / 显示数量 / 显示方式 / 屏蔽清单 / 显示字符数（与导出格式一致，缺省用弹窗默认值）。<b>发件人/收件人/主题/正文为空：写 - 或直接留空都可以</b>（导出时空值也是 -），但至少填一项；匹配方式留空默认等值（<b>等值=条件全部满足，包含=任一满足</b>，条件内均为关键字包含匹配）。</div>
         <div style="display:flex;gap:10px;align-items:center;margin:10px 0">
           <button class="btn btn-ghost" id="ru-batch-file-btn" type="button">📄 导入文件</button>
           <input type="file" id="ru-batch-file" accept=".txt,.csv" style="display:none">
@@ -776,13 +800,14 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
     <div class="modal-body">
       <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="kr-sender" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
       <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="kr-recipient" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
+      <div class="ru-row"><span class="ru-lab">主题</span><input class="field" id="kr-subject" placeholder="匹配主题关键字，多个用 | 分隔"></div>
       <div class="ru-row"><span class="ru-lab">正文</span><input class="field" id="kr-body" placeholder="多关键词用 | 分隔"></div>
       <div class="radio-line" style="margin-top:12px">
         <span>匹配方式</span>
         <label><input type="radio" name="kr-match" value="contains"> 包含</label>
         <label><input type="radio" name="kr-match" value="equal" checked> 等值</label>
       </div>
-      <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/正文多关键词都用 | 分隔。搜索范围 / 显示数量 / 显示方式在卡片的「显示设置」里直接改。</div>
+      <div class="hint" style="margin:6px 0 0">等值：填写的发件人/收件人/主题/正文条件<b>全部满足</b>才通过；包含：<b>任一条件满足</b>即通过。条件内都是关键字包含匹配，发件人/收件人/主题/正文多关键词都用 | 分隔。搜索范围 / 显示数量 / 显示方式在卡片的「显示设置」里直接改。</div>
       <div id="kr-block-wrap" style="margin-top:12px">
         <div class="radio-line" style="margin-bottom:4px">
           <span>屏蔽清单</span>
@@ -814,7 +839,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
         <label><input type="radio" name="rexp-sep" value="custom"> 自定义</label>
       </div>
       <input class="field" id="rexp-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
-      <div class="hint">导出文本每行一条规则（共 11 列）：规则名称、发件人、收件人、正文、匹配方式、启用状态、搜索范围、显示数量、显示方式、屏蔽清单、显示字符数（按所选分隔符分隔）。空字段导出为 <b>-</b>（与批量导入的空值写法一致，导入时 - 和留空都算空）。屏蔽清单为 JSON，如 <b>[{"start":"a","end":"b"}]</b>。导出文件可原样回导（旧 5 列格式也兼容）。正文内部多关键词用 | 分隔，<b>建议分隔符不要选 |</b>。</div>
+      <div class="hint">导出文本每行一条规则（共 12 列）：规则名称、发件人、收件人、主题、正文、匹配方式、启用状态、搜索范围、显示数量、显示方式、屏蔽清单、显示字符数（按所选分隔符分隔）。空字段导出为 <b>-</b>（与批量导入的空值写法一致，导入时 - 和留空都算空）。屏蔽清单为 JSON，如 <b>[{"start":"a","end":"b"}]</b>。导出文件可原样回导。主题/正文内部多关键词用 | 分隔，<b>建议分隔符不要选 |</b>。</div>
       <div class="hint" id="rexp-count"></div>
     </div>
     <div class="modal-foot">

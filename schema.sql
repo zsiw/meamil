@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS rules (
   name       TEXT NOT NULL,
   sender     TEXT DEFAULT '',
   recipient  TEXT DEFAULT '',
+  subject    TEXT DEFAULT '',
   body       TEXT DEFAULT '',
   match_type TEXT DEFAULT 'contains',
   status     INTEGER DEFAULT 1,
@@ -87,6 +88,8 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   recvApi = 收码 API 功能开关（'0' 关 / '1' 开，关=全部收码路由 401）
 --   apiKey = 收码 API 共用 key（5 种传法，fail-closed）
 --   publicToken = /public/genToken 签发的动态令牌（单活）
+--   tg_bot_token / tg_chat_id = 「Telegram Bot设置」发消息预留配置（只存不调）
+--   tg_login_enabled / tg_login_bot / tg_login_bot_token = 「第三方账号登录」Telegram 登录（开关 / Bot 用户名 / Bot Token，授权登录对接后续）
 --   ms_client_id / ms_client_secret / ms_refresh_token = 已随「微软邮箱设置（Graph API）」模块整体移除，
 --              代码零引用，且 initDB 每次初始化都会 DELETE 这三个键，旧库凭据不会残留
 -- mailboxes 表字段说明：
@@ -98,6 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   name       规则名称（必填，不可重名）
 --   sender     发件人匹配（邮箱地址关键字）
 --   recipient  收件人匹配（邮箱地址关键字）
+--   subject    主题匹配（多关键词用 | 分隔）
 --   body       正文匹配（多关键词用 | 分隔）
 --   match_type 条件组合方式：equal（等值：填写的条件全部满足才通过）/ contains（包含：任一条件满足即通过）；
 --                 条件内均为关键字包含匹配，正文多关键词用 | 分隔（该条件内任一命中）

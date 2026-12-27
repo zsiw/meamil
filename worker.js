@@ -279,10 +279,10 @@ async function initDB(db) {
       'CREATE TABLE IF NOT EXISTS mailboxes (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE NOT NULL, status INTEGER DEFAULT 1, created_at TEXT, query_code TEXT)'
     ),
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
+      'CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', subject TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
     ),
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS key_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
+      'CREATE TABLE IF NOT EXISTS key_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', subject TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', status INTEGER DEFAULT 1, created_at TEXT, search_scope INTEGER DEFAULT 5, show_count INTEGER DEFAULT 1, show_mode TEXT DEFAULT \'text\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500)'
     ),
     db.prepare(
       'CREATE TABLE IF NOT EXISTS emails (id INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT, from_name TEXT, from_addr TEXT, to_addr TEXT, subject TEXT, preview TEXT, body_html TEXT, body_text TEXT, received_at TEXT, raw_src TEXT)'
@@ -461,6 +461,17 @@ async function telegramBotSettings(db) {
     chat_id: await getSetting(db, 'tg_chat_id', ''),
     token_masked: maskToken(await getSetting(db, 'tg_bot_token', '')),
     token_set: !!(await getSetting(db, 'tg_bot_token', '')),
+  };
+}
+
+/* 第三方账号登录：Telegram 登录配置（开启开关 + Bot 用户名/Token，用于登录签名校验）；
+   密钥类字段仅返回掩码给后台回显 */
+async function telegramLoginSettings(db) {
+  return {
+    enabled: (await getSetting(db, 'tg_login_enabled', '0')) === '1',
+    bot: await getSetting(db, 'tg_login_bot', ''),
+    token_masked: maskToken(await getSetting(db, 'tg_login_bot_token', '')),
+    token_set: !!(await getSetting(db, 'tg_login_bot_token', '')),
   };
 }
 
@@ -1038,7 +1049,7 @@ function normalizeBlockList(v) {
   return JSON.stringify(out);
 }
 
-/* 校验并规范化规则字段：sender/recipient/body 至少一项，match_type 等值/包含；
+/* 校验并规范化规则字段：sender/recipient/subject/body 至少一项，match_type 等值/包含；
    显示设置（search_scope/show_count/show_mode/block_list/show_chars）带默认值与范围钳制；
    opts.requireName === false 时名称可省（收码规则），默认必填（规则管理）。 */
 function normalizeRule(input, base, opts) {
@@ -1050,6 +1061,7 @@ function normalizeRule(input, base, opts) {
   const sender = pick('sender', '').trim();
   const recipient = pick('recipient', '').trim();
   const body = pick('body', '').trim();
+  const subject = pick('subject', '').trim();
   let mt = pick('match_type', base ? base.match_type : 'contains').trim();
   mt = mt === 'equal' || mt === '等值' ? 'equal' : 'contains';
   const status = input.status !== undefined ? (input.status ? 1 : 0) : base ? (base.status ? 1 : 0) : 1;
@@ -1071,8 +1083,8 @@ function normalizeRule(input, base, opts) {
   // 显示字符数：纯文本截断上限（默认 500 个，仅纯文本显示适用）
   const show_chars = pickInt('show_chars', 500, 1, 100000);
   if (requireName && !name) return { error: '规则名称不能为空' };
-  if (!sender && !recipient && !body) return { error: '发件人、收件人、正文至少填写一项' };
-  return { name, sender, recipient, body, match_type: mt, status, search_scope, show_count, show_mode, block_list, show_chars };
+  if (!sender && !recipient && !subject && !body) return { error: '发件人、收件人、主题、正文至少填写一项' };
+  return { name, sender, recipient, subject, body, match_type: mt, status, search_scope, show_count, show_mode, block_list, show_chars };
 }
 
 /* 批量添加规则：逐行校验，重名跳过，失败行回传明细 */
@@ -1101,8 +1113,8 @@ async function addRulesBatch(db, items) {
     }
     seen.add(r.name);
     await db
-      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
+      .prepare('INSERT INTO rules (name, sender, recipient, subject, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.subject, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
       .run();
     added++;
     results.push({ line, ok: true });
@@ -1117,14 +1129,15 @@ async function handleApi(request, env, url) {
   const path = url.pathname;
 
   if (path === '/api/captcha' && method === 'GET') {
+    const tgLoginOn = (await getSetting(db, 'tg_login_enabled', '0')) === '1';
     const enabled = (await getSetting(db, 'captcha', '1')) !== '0';
-    if (!enabled) return json({ enabled: false });
+    if (!enabled) return json({ enabled: false, telegramLogin: tgLoginOn });
     const code = randStr(4, CAPTCHA_CHARS);
     const secret = await getSetting(db, 'secret', '');
     const exp = Date.now() + CAPTCHA_TTL_MS;
     const codeHash = await sha256Hex(code.toLowerCase());
     const token = await signCaptcha(secret, codeHash, exp);
-    return json({ enabled: true, token, image: captchaDataUrl(makeCaptchaSvg(code)) });
+    return json({ enabled: true, token, image: captchaDataUrl(makeCaptchaSvg(code)), telegramLogin: tgLoginOn });
   }
 
   if (path === '/api/login' && method === 'POST') {
@@ -1304,12 +1317,12 @@ async function handleApi(request, env, url) {
   /* 规则管理 */
   if (path === '/api/rules' && method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
-    let sql = 'SELECT id, name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars FROM rules WHERE 1=1';
+    let sql = 'SELECT id, name, sender, recipient, subject, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars FROM rules WHERE 1=1';
     const binds = [];
     if (q) {
-      sql += ' AND (LOWER(name) LIKE ? OR LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ?)';
+      sql += ' AND (LOWER(name) LIKE ? OR LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ? OR LOWER(subject) LIKE ?)';
       const like = '%' + q + '%';
-      binds.push(like, like, like, like);
+      binds.push(like, like, like, like, like);
     }
     sql += ' ORDER BY id DESC';
     // 注意：D1 的 bind() 返回只带「本次参数」的新语句（不累积），必须一次性绑完
@@ -1325,8 +1338,8 @@ async function handleApi(request, env, url) {
     const dup = await db.prepare('SELECT id FROM rules WHERE name = ?').bind(r.name).first();
     if (dup) return json({ error: '规则名称已存在' }, 400);
     await db
-      .prepare('INSERT INTO rules (name, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
+      .prepare('INSERT INTO rules (name, sender, recipient, subject, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(r.name, r.sender, r.recipient, r.subject, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
       .run();
     await logActivity(db, 'rule', '新增规则 ' + r.name);
     return json({ ok: true });
@@ -1338,7 +1351,7 @@ async function handleApi(request, env, url) {
     const old = await db.prepare('SELECT * FROM rules WHERE id = ?').bind(id).first();
     if (!old) return json({ error: '规则不存在' }, 404);
     // 仅传 status（表格滑动开关）→ 只切状态，不校验/改写其它字段
-    if (body.status !== undefined && body.name === undefined && body.sender === undefined && body.recipient === undefined && body.body === undefined && body.match_type === undefined && body.search_scope === undefined && body.show_count === undefined && body.show_mode === undefined && body.block_list === undefined && body.show_chars === undefined) {
+    if (body.status !== undefined && body.name === undefined && body.sender === undefined && body.recipient === undefined && body.body === undefined && body.subject === undefined && body.match_type === undefined && body.search_scope === undefined && body.show_count === undefined && body.show_mode === undefined && body.block_list === undefined && body.show_chars === undefined) {
       const st = body.status ? 1 : 0;
       await db.prepare('UPDATE rules SET status = ? WHERE id = ?').bind(st, id).run();
       await logActivity(db, 'rule', (st ? '启用' : '停用') + '规则 ' + old.name);
@@ -1349,8 +1362,8 @@ async function handleApi(request, env, url) {
     const dup = await db.prepare('SELECT id FROM rules WHERE name = ? AND id != ?').bind(r.name, id).first();
     if (dup) return json({ error: '规则名称已存在' }, 400);
     await db
-      .prepare('UPDATE rules SET name = ?, sender = ?, recipient = ?, body = ?, match_type = ?, status = ?, search_scope = ?, show_count = ?, show_mode = ?, block_list = ?, show_chars = ? WHERE id = ?')
-      .bind(r.name, r.sender, r.recipient, r.body, r.match_type, r.status, r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars, id)
+      .prepare('UPDATE rules SET name = ?, sender = ?, recipient = ?, subject = ?, body = ?, match_type = ?, status = ?, search_scope = ?, show_count = ?, show_mode = ?, block_list = ?, show_chars = ? WHERE id = ?')
+      .bind(r.name, r.sender, r.recipient, r.subject, r.body, r.match_type, r.status, r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars, id)
       .run();
     await logActivity(db, 'rule', '修改规则 ' + r.name);
     return json({ ok: true });
@@ -1371,15 +1384,15 @@ async function handleApi(request, env, url) {
 
   /* 收码规则（/?key=xxx 显示规则；系统设置 → 收码规则 卡片管理，只设一条）。
      无名称：单条规则无需标识，名称只当过标签（含 ?rule=名称 深链）已整体移除。 */
-  const KEY_RULE_COLS = 'id, sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars';
+  const KEY_RULE_COLS = 'id, sender, recipient, subject, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars';
   if (path === '/api/keyRules' && method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
     let sql = 'SELECT ' + KEY_RULE_COLS + ' FROM key_rules WHERE 1=1';
     const binds = [];
     if (q) {
-      sql += ' AND (LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ?)';
+      sql += ' AND (LOWER(sender) LIKE ? OR LOWER(recipient) LIKE ? OR LOWER(body) LIKE ? OR LOWER(subject) LIKE ?)';
       const like = '%' + q + '%';
-      binds.push(like, like, like);
+      binds.push(like, like, like, like);
     }
     sql += ' ORDER BY id DESC';
     const items = (await db.prepare(sql).bind(...binds).all()).results || [];
@@ -1391,8 +1404,8 @@ async function handleApi(request, env, url) {
     const r = normalizeRule(body, null, { requireName: false });
     if (r.error) return json({ error: r.error }, 400);
     await db
-      .prepare('INSERT INTO key_rules (sender, recipient, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(r.sender, r.recipient, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
+      .prepare('INSERT INTO key_rules (sender, recipient, subject, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(r.sender, r.recipient, r.subject, r.body, r.match_type, r.status, nowISO(), r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars)
       .run();
     await logActivity(db, 'keyrule', '新增收码规则');
     return json({ ok: true });
@@ -1414,8 +1427,8 @@ async function handleApi(request, env, url) {
     const r = normalizeRule(body, old, { requireName: false });
     if (r.error) return json({ error: r.error }, 400);
     await db
-      .prepare('UPDATE key_rules SET sender = ?, recipient = ?, body = ?, match_type = ?, status = ?, search_scope = ?, show_count = ?, show_mode = ?, block_list = ?, show_chars = ? WHERE id = ?')
-      .bind(r.sender, r.recipient, r.body, r.match_type, r.status, r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars, id)
+      .prepare('UPDATE key_rules SET sender = ?, recipient = ?, subject = ?, body = ?, match_type = ?, status = ?, search_scope = ?, show_count = ?, show_mode = ?, block_list = ?, show_chars = ? WHERE id = ?')
+      .bind(r.sender, r.recipient, r.subject, r.body, r.match_type, r.status, r.search_scope, r.show_count, r.show_mode, r.block_list, r.show_chars, id)
       .run();
     await logActivity(db, 'keyrule', '修改收码规则');
     return json({ ok: true });
@@ -1546,6 +1559,7 @@ async function handleApi(request, env, url) {
         masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
       },
       telegramBot: await telegramBotSettings(db),
+      telegramLogin: await telegramLoginSettings(db),
     });
   }
 
@@ -1641,6 +1655,29 @@ async function handleApi(request, env, url) {
         await logActivity(db, 'system', 'Telegram Bot Token 已清除');
       }
       return json({ ok: true, telegramBot: await telegramBotSettings(db) });
+    }
+    if (body.tgLoginEnabled !== undefined || body.tgLoginBot !== undefined || body.tgLoginBotToken !== undefined || body.tgLoginBotTokenClear !== undefined) {
+      // 第三方账号登录：Telegram 登录配置（当前只保存开关与配置，登录对接后续实现）
+      if (body.tgLoginEnabled !== undefined) {
+        await setSetting(db, 'tg_login_enabled', body.tgLoginEnabled ? '1' : '0');
+        await logActivity(db, 'system', (body.tgLoginEnabled ? '开启' : '关闭') + '第三方账号登录（Telegram）');
+      }
+      if (body.tgLoginBot !== undefined) {
+        let v = String(body.tgLoginBot || '').trim().replace(/^@/, '');
+        if (v && !/^[A-Za-z0-9_]{4,}$/.test(v)) return json({ error: 'Bot 用户名格式不正确（字母/数字/下划线，至少 4 位）' }, 400);
+        await setSetting(db, 'tg_login_bot', v);
+      }
+      if (body.tgLoginBotToken !== undefined && String(body.tgLoginBotToken || '').trim() !== '') {
+        const v = String(body.tgLoginBotToken || '').trim();
+        if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(v)) return json({ error: 'Bot Token 格式不正确（应形如 123456789:AAF…）' }, 400);
+        await setSetting(db, 'tg_login_bot_token', v);
+        await logActivity(db, 'system', 'Telegram 登录 Bot Token 已更新（' + maskToken(v) + '）');
+      }
+      if (body.tgLoginBotTokenClear === '1') {
+        await setSetting(db, 'tg_login_bot_token', '');
+        await logActivity(db, 'system', 'Telegram 登录 Bot Token 已清除');
+      }
+      return json({ ok: true, telegramLogin: await telegramLoginSettings(db) });
     }
     if (body.username !== undefined) {
       const u = String(body.username).trim();
@@ -2265,8 +2302,8 @@ function ruleFieldHit(value, keywords) {
   return false;
 }
 
-/* 匹配判定（match_type 决定三个条件的组合方式）：
-   等值（equal）：发件人/收件人/正文 填了的条件全部命中才通过（“要一致才通过”）
+/* 匹配判定（match_type 决定四个条件的组合方式）：
+   等值（equal）：发件人/收件人/主题/正文 填了的条件全部命中才通过（“要一致才通过”）
    包含（contains）：填了的条件任一命中即通过（“只要一个是对的就通过”）
    每个条件都是关键字包含匹配（发件人/收件人 = 邮箱地址关键字）；多关键词都用 | 分隔、条件内为或 */
 function ruleMatchMail(rule, mail, cleanOf) {
@@ -2275,6 +2312,8 @@ function ruleMatchMail(rule, mail, cleanOf) {
   if (senderKws.length) hits.push(ruleFieldHit(mail.from_addr, senderKws));
   const recipKws = ruleKws(rule.recipient);
   if (recipKws.length) hits.push(ruleFieldHit(mail.to_addr, recipKws));
+  const subjKws = ruleKws(rule.subject);
+  if (subjKws.length) hits.push(ruleFieldHit(mail.subject, subjKws));
   const kws = ruleKws(rule.body);
   if (kws.length) {
     const text = cleanOf ? cleanOf(mail).lower : toCleanText(mail).toLowerCase();

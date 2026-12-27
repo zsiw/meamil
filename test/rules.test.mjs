@@ -98,7 +98,7 @@ async function main() {
   // 1) 单个添加
   let r = await call(worker, env, '/api/rules', {
     method: 'POST',
-    body: { name: '注册确认', sender: 'noreply@example.com', body: '激活|验证', match_type: '包含' },
+    body: { name: '注册确认', sender: 'noreply@example.com', subject: 'Order-Subject', body: '激活|验证', match_type: '包含' },
     headers: H(cookie),
   });
   eq(r.status, 200, '单个添加 status 200');
@@ -110,6 +110,7 @@ async function main() {
   eq(r.body.items[0].name, '注册确认', 'name');
   eq(r.body.items[0].match_type, 'contains', '包含 → contains');
   eq(r.body.items[0].recipient, '', '空 recipient 返回空串（前端显示 -）');
+  eq(r.body.items[0].subject, 'Order-Subject', 'subject 字段已存回');
 
   // 3) 校验：名称必填
   r = await call(worker, env, '/api/rules', { method: 'POST', body: { sender: 'x@y.com' }, headers: H(cookie) });
@@ -138,7 +139,7 @@ async function main() {
   let eqRule = list.body.items.find((x) => x.name === '等值规则');
   eq(eqRule.match_type, 'equal', '等值 → equal');
 
-  // 7) 四字段搜索
+  // 7) 五字段搜索
   r = await call(worker, env, '/api/rules?q=noreply', { headers: H(cookie) });
   eq(r.body.items.length, 1, '搜索 sender 命中 1');
   eq(r.body.items[0].name, '注册确认', 'sender 搜索结果正确');
@@ -146,6 +147,8 @@ async function main() {
   eq(r.body.items.length, 1, '搜索 body 命中 1');
   r = await call(worker, env, '/api/rules?q=target', { headers: H(cookie) });
   eq(r.body.items.length, 1, '搜索 recipient 命中 1');
+  r = await call(worker, env, '/api/rules?q=order-subj', { headers: H(cookie) });
+  eq(r.body.items.length, 1, '搜索 subject 命中 1');
   r = await call(worker, env, '/api/rules?q=等值', { headers: H(cookie) });
   eq(r.body.items.length, 1, '搜索 name 命中 1');
 

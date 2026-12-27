@@ -56,20 +56,7 @@ a { color: var(--primary); text-decoration: none; }
 .brand-name { font-size: 18px; font-weight: 600; color: var(--text-1); }
 .brand-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; }
 
-/* ===== 登录方式切换：密码登录 / 验证码登录（暂为占位，功能后续实现） =====
-   样式与参考站一致：居中、34px 间距、激活项 #4a5fc1 加粗 + 24×3px 下划线条 */
-.login-tabs { display: flex; justify-content: center; margin-bottom: 6px; }
-.login-tabs > :not(:last-child) { margin-right: 34px; }
-.login-tab {
-  position: relative; font-size: 15px; color: var(--text-3); cursor: pointer;
-  padding-bottom: 10px; transition: color .2s; user-select: none;
-}
-.login-tab:hover { color: var(--text-1); }
-.login-tab.active { color: #4a5fc1; font-weight: 600; }
-.login-tab.active::after {
-  content: ""; position: absolute; left: 50%; bottom: 0; transform: translateX(-50%);
-  width: 24px; height: 3px; border-radius: 2px; background: var(--primary);
-}
+
 
 /* ===== 表单 ===== */
 /* 统一控件规格：height 32px、圆角 6px */
@@ -82,6 +69,8 @@ a { color: var(--primary); text-decoration: none; }
 .login-card .field { height: 38px; }
 /* 登录页纵向节奏统一 18px：用户名→密码 */
 .login-card .field + .field { margin-top: 18px; }
+.login-card .field-label { display: block; font-size: 13px; color: var(--text-2); margin: 14px 0 6px; line-height: 1; }
+.login-card .field-label + .field { margin-top: 0; }
 .field:focus, .inp:focus, .sel:focus, .form-input:focus, .ta:focus {
   border-color: var(--primary); box-shadow: 0 0 0 3px rgba(100, 108, 255, .12);
 }
@@ -328,7 +317,7 @@ input[type="radio"] { width: 15px; height: 15px; }
   cursor: pointer; flex-shrink: 0; object-fit: cover; background: var(--primary-weak);
 }
 
-/* ===== 登录页：密码下方一行（左「记住我」/ 右「忘记密码？」） ===== */
+/* ===== 登录页：密码下方「记住我」 ===== */
 .login-extra {
   display: flex; align-items: center; justify-content: space-between;
   margin-top: 18px; font-size: 13px;
@@ -339,13 +328,7 @@ input[type="radio"] { width: 15px; height: 15px; }
 }
 .remember-me .checkbox { margin: 0; width: 14px; height: 14px; cursor: pointer; }
 .remember-me:hover { color: var(--text-1); }
-.forgot-link {
-  color: var(--primary); font-size: 13px; cursor: pointer; border-radius: 4px;
-  transition: color .15s; line-height: 1;
-}
-.forgot-link:hover { color: var(--primary-hover); text-decoration: underline; }
-.forgot-link:active { opacity: .75; }
-.forgot-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
 
 /* ===== 登录页：登录按钮（整行）+ 右下角「其他账号登录」+ Telegram 图标 ===== */
 .login-action { margin-top: 18px; }

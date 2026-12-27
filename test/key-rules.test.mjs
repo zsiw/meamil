@@ -5,7 +5,7 @@
  *   1. 未设置规则 → 默认显示最新 15 封纯文本（text/plain 原样），行格式
  *      「日期时间 | 发件地址 -> 收件地址 | 正文」，不含主题（原「全部接码」显示已移除）
  *   2. 设置规则后按规则显示（只取最新一条规则）；纯文本一律 text/plain（原 ?rule=名称 深链已随「名称」下线）
- *   3. 匹配语义（等值=全满足 / 包含=任一满足，发件人/收件人/正文多关键词 | 分隔）
+ *   3. 匹配语义（等值=全满足 / 包含=任一满足，发件人/收件人/主题/正文多关键词 | 分隔）
  *   4. 显示设置：搜索范围 / 显示数量 / 屏蔽清单 / 显示字符数 / HTML 显示方式
  *   5. CRUD 校验：无名称、至少填一项、部分更新回填、删除；status 仅存档不影响显示（开关已移除）
  *   6. GET /api/test/delete（mymail-api 兼容删除，用法保持不变）：多发件人 / 多收件人 /
@@ -165,8 +165,8 @@ eq(r.status, 200, 'C2 无名称也能创建规则');
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { body: 'x', match_type: 'contains' } });
 eq(r.status, 200, 'C3 不再校验重名（多条并存，取最新一条）');
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: {} });
-eq(r.status, 400, 'C5 发件人/收件人/正文至少一项');
-ok(r.body.error === '发件人、收件人、正文至少填写一项', 'C5b 至少一项文案');
+eq(r.status, 400, 'C5 发件人/收件人/主题/正文至少一项');
+ok(r.body.error === '发件人、收件人、主题、正文至少填写一项', 'C5b 至少一项文案');
 let d = await call('/api/keyRules', { headers: { cookie } });
 eq((d.body.items || []).length, 2, 'C6 列表两条');
 ok(d.body.items[0].name === undefined, 'C7 返回体已无 name 字段');
@@ -216,6 +216,26 @@ for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', h
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '包含任一', sender: 'no-such-sender', body: 'code', match_type: 'contains', search_scope: 10 } });
 r = await withKey('GET', '/?key=' + KEY);
 ok(r.text.includes('12:00:00'), 'F4 包含：任一条件满足即通过');
+d = await call('/api/keyRules', { headers: { cookie } });
+for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
+
+/* --- F2. 主题命中（subject，多关键词 | 分隔，条件内任一命中） --- */
+r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { subject: 'Login alert', match_type: 'contains', search_scope: 10 } });
+eq(r.status, 200, 'S1 创建仅主题命中规则');
+r = await withKey('GET', '/?key=' + KEY);
+ok(r.text.includes('2026-01-02 12:00:00'), 'S2 主题命中：主题匹配的邮件入选');
+ok(!r.text.includes('2026-01-02 11:00:00') && !r.text.includes('2026-01-02 10:00:00'), 'S3 主题命中：主题不匹配的邮件不选');
+d = await call('/api/keyRules', { headers: { cookie } });
+for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
+r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { subject: 'verify|order', match_type: 'contains', search_scope: 10, show_count: 5 } });
+eq(r.status, 200, 'S4 创建主题多关键词规则');
+r = await withKey('GET', '/?key=' + KEY);
+ok(r.text.includes('2026-01-02 11:00:00') && r.text.includes('2026-01-02 10:00:00') && !r.text.includes('2026-01-02 12:00:00'), 'S5 主题多关键词 | 为或');
+d = await call('/api/keyRules', { headers: { cookie } });
+for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
+r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { subject: 'verify', body: 'code', match_type: 'equal', search_scope: 10 } });
+r = await withKey('GET', '/?key=' + KEY);
+ok(r.text.includes('2026-01-02 11:00:00'), 'S6 等值：主题+正文都命中才通过');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 
