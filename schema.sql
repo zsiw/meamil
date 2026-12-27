@@ -87,6 +87,8 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   recvApi = 收码 API 功能开关（'0' 关 / '1' 开，关=全部收码路由 401）
 --   apiKey = 收码 API 共用 key（5 种传法，fail-closed）
 --   publicToken = /public/genToken 签发的动态令牌（单活）
+--   ms_client_id / ms_client_secret / ms_refresh_token = 已随「微软邮箱设置（Graph API）」模块整体移除，
+--              代码零引用，且 initDB 每次初始化都会 DELETE 这三个键，旧库凭据不会残留
 -- mailboxes 表字段说明：
 --   query_code 查询码（4-32 位字母/数字/_/-，全局唯一；空则自动生成 20 位）——唯一查询码，
 --              访问 /查询码 统一走规则执行链查看（无关联规则时给出引导提示）

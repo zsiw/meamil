@@ -1,7 +1,7 @@
 /**
  * 预留配置模块测试（node --experimental-sqlite test/settings-ext.test.mjs）
  *
- * 覆盖「微软邮箱设置（Graph API）」「Telegram Bot设置」两组后台设置：
+ * 覆盖「Telegram Bot设置」后台设置：
  *   1. GET /api/settings 返回结构（密钥仅掩码回显，不回传明文）
  *   2. POST 保存 / 校验拒绝 / 空值不修改 / 显式清除
  *
@@ -60,6 +60,12 @@ const sqlite = new DatabaseSync(':memory:');
 const env = { db: makeD1(sqlite) };
 const BASE = 'https://meamil.test';
 
+// 直接查 settings 表：验证旧键（微软邮箱凭据）真的被清掉
+async function getSettingValue(key) {
+  const row = sqlite.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : null;
+}
+
 async function call(path, opts = {}) {
   const init = { method: opts.method || 'GET', headers: opts.headers || {} };
   if (opts.body !== undefined) {
@@ -82,6 +88,11 @@ async function call(path, opts = {}) {
 }
 
 // 预热建表 + 关闭验证码 + 登录拿会话
+// 先埋入历史遗留的微软邮箱凭据（ms_* 键），验证 initDB 会把它们连根清掉
+sqlite.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)').run();
+sqlite
+  .prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('ms_client_id','legacy-client-id'),('ms_client_secret','legacy-client-secret'),('ms_refresh_token','legacy-refresh-token')")
+  .run();
 await call('/api/me');
 sqlite.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('captcha','0')").run();
 const login = await call('/api/login', { method: 'POST', body: { username: 'admin', password: '123456' } });
@@ -90,55 +101,7 @@ ok(!!login.body.token, '登录拿会话');
 
 /* ---------------- GET 初始结构 ---------------- */
 let r = await call('/api/settings', { headers: H });
-eq(
-  r.body.msGraph,
-  { client_id: '', tenant_id: 'common', secret_masked: '', secret_set: false, refresh_token_masked: '', refresh_token_set: false },
-  'GET：msGraph 初始为空结构（租户固定 common）'
-);
 eq(r.body.telegramBot, { chat_id: '', token_masked: '', token_set: false }, 'GET：telegramBot 初始为空结构');
-
-/* ---------------- 微软邮箱（Graph API）：公共/私有应用兼容 ---------------- */
-r = await call('/api/settings', {
-  method: 'POST',
-  headers: H,
-  body: { msClientId: 'd3590ed6-52b3-4102-aeff-aad2292ab01c' },
-});
-eq(r.status, 200, 'ms：Client ID 保存成功');
-eq(r.body.msGraph.client_id, 'd3590ed6-52b3-4102-aeff-aad2292ab01c', 'ms：client_id 回显');
-eq(r.body.msGraph.tenant_id, 'common', 'ms：tenant_id 固定为 common');
-
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientId: 'bad id!' } });
-eq(r.status, 400, 'ms：client_id 格式错误被拒绝');
-// 租户已写死 common：msTenantId 字段被忽略，不再校验或保存
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientId: 'd3590ed6-52b3-4102-aeff-aad2292ab01c', msTenantId: 'consumers' } });
-eq(r.status, 200, 'ms：tenant_id 字段被忽略（写死 common）');
-eq(r.body.msGraph.tenant_id, 'common', 'ms：tenant_id 不随输入变化，恒为 common');
-
-// 私有应用：客户端机密可选，保存/掩码/留空不改/清除
-const MS_SECRET = 'MsSecr…6789';
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientSecret: MS_SECRET } });
-eq(r.body.msGraph.secret_set, true, 'ms：机密保存后 secret_set = true');
-ok(r.body.msGraph.secret_masked !== MS_SECRET && r.body.msGraph.secret_masked.includes('******'), 'ms：机密 POST 响应仅掩码');
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientSecret: '' } });
-eq(r.body.msGraph.secret_set, true, 'ms：机密留空保存 = 不修改');
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientSecretClear: '1' } });
-eq(r.body.msGraph.secret_set, false, 'ms：清除机密后 secret_set = false');
-
-// 公共 / 私有应用共用：刷新令牌
-const MS_RT = '0.AAAA…refresh_token_payload…BBBB';
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msRefreshToken: MS_RT } });
-eq(r.body.msGraph.refresh_token_set, true, 'ms：刷新令牌保存后 refresh_token_set = true');
-ok(r.body.msGraph.refresh_token_masked !== MS_RT && r.body.msGraph.refresh_token_masked.includes('******'), 'ms：POST 响应仅掩码');
-r = await call('/api/settings', { headers: H });
-ok(!r.raw.includes(MS_RT), 'ms：GET 不回传刷新令牌明文');
-ok(!r.raw.includes(MS_SECRET), 'ms：GET 不回传机密明文');
-
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msRefreshToken: '' } });
-eq(r.body.msGraph.refresh_token_set, true, 'ms：留空保存 = 不修改');
-
-r = await call('/api/settings', { method: 'POST', headers: H, body: { msRefreshTokenClear: '1' } });
-eq(r.body.msGraph.refresh_token_set, false, 'ms：清除刷新令牌后 refresh_token_set = false');
-eq(r.body.msGraph.refresh_token_masked, '', 'ms：清除后掩码为空');
 
 /* ---------------- Telegram Bot ---------------- */
 const TG_TOKEN = '123456789:AAF-TelegramBotToken_0123456789';
@@ -165,8 +128,18 @@ r = await call('/api/settings', { method: 'POST', headers: H, body: { tgBotToken
 eq(r.body.telegramBot.token_set, false, 'tg：清除 Token 后 token_set = false');
 
 /* ---------------- 未登录 401 ---------------- */
-r = await call('/api/settings', { method: 'POST', body: { msClientId: 'x' } });
+r = await call('/api/settings', { method: 'POST', body: { tgChatId: 'x' } });
 eq(r.status, 401, '未登录写入设置被拒绝');
+
+/* ---------------- 微软邮箱（Graph API）模块已整体移除 ---------------- */
+r = await call('/api/settings', { headers: H });
+eq(r.body.msGraph, undefined, 'ms：GET 不再返回 msGraph 结构');
+ok(!r.raw.includes('ms_client') && !r.raw.includes('msGraph'), 'ms：GET 响应不含任何微软邮箱配置残留');
+r = await call('/api/settings', { method: 'POST', headers: H, body: { msClientId: 'd3590ed6-52b3-4102-aeff-aad2292ab01c' } });
+eq(r.body.msGraph, undefined, 'ms：POST 写入 msClientId 已被忽略（无处可存）');
+eq((await getSettingValue('ms_client_id')) ?? '', '', 'ms：数据库无 ms_client_id 残留');
+eq((await getSettingValue('ms_client_secret')) ?? '', '', 'ms：数据库无 ms_client_secret 残留');
+eq((await getSettingValue('ms_refresh_token')) ?? '', '', 'ms：数据库无 ms_refresh_token 残留');
 
 console.log(failures.length ? `❌ ${failures.length} 项失败 / 共 ${passed + failures.length} 项` : `通过 ${passed} 项断言，全部通过 ✅`);
 process.exit(failures.length ? 1 : 0);

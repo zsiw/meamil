@@ -299,6 +299,8 @@ async function initDB(db) {
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_to_time ON emails (to_addr, received_at)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_mailboxes_code ON mailboxes (query_code)'),
+    // 微软邮箱（Graph API）预留配置模块已整体移除：连带清掉旧库存放的凭据，确保无残留
+    db.prepare("DELETE FROM settings WHERE key IN ('ms_client_id','ms_client_secret','ms_refresh_token')"),
   ]);
   const has = await db.prepare('SELECT value FROM settings WHERE key = ?').bind('username').first();
   if (!has) {
@@ -452,20 +454,8 @@ function maskToken(token) {
   return token.slice(0, 6) + '******' + token.slice(-4);
 }
 
-/* 预留配置模块：微软邮箱（Graph API）/ Telegram Bot —— 目前只保存配置，不发起任何外部调用；
+/* 预留配置模块：Telegram Bot —— 目前只保存配置，不发起任何外部调用；
    密钥类字段仅返回掩码给后台回显 */
-async function msGraphSettings(db) {
-  return {
-    client_id: await getSetting(db, 'ms_client_id', ''),
-    // 租户固定 common（不再可配置）：个人与工作/学校账号均可登录
-    tenant_id: 'common',
-    secret_masked: maskToken(await getSetting(db, 'ms_client_secret', '')),
-    secret_set: !!(await getSetting(db, 'ms_client_secret', '')),
-    refresh_token_masked: maskToken(await getSetting(db, 'ms_refresh_token', '')),
-    refresh_token_set: !!(await getSetting(db, 'ms_refresh_token', '')),
-  };
-}
-
 async function telegramBotSettings(db) {
   return {
     chat_id: await getSetting(db, 'tg_chat_id', ''),
@@ -1555,7 +1545,6 @@ async function handleApi(request, env, url) {
         key: await getSetting(db, RECV_KEY_SETTING, ''), // 回显用：仅返回给已登录的管理员会话
         masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
       },
-      msGraph: await msGraphSettings(db),
       telegramBot: await telegramBotSettings(db),
     });
   }
@@ -1633,39 +1622,6 @@ async function handleApi(request, env, url) {
           masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
         },
       });
-    }
-    if (
-      body.msClientId !== undefined ||
-      body.msClientSecret !== undefined || body.msClientSecretClear !== undefined ||
-      body.msRefreshToken !== undefined || body.msRefreshTokenClear !== undefined
-    ) {
-      // 微软邮箱（Graph API）预留配置模块：公共客户端（机密留空）与机密客户端（带机密）都支持；租户固定 common，不再可配置；只保存配置，不发起任何外部调用
-      if (body.msClientId !== undefined) {
-        const v = String(body.msClientId || '').trim();
-        if (v && !/^[A-Za-z0-9-]{1,64}$/.test(v)) return json({ error: 'Client ID 格式不正确' }, 400);
-        await setSetting(db, 'ms_client_id', v);
-      }
-      if (body.msClientSecret !== undefined && String(body.msClientSecret || '').trim() !== '') {
-        const v = String(body.msClientSecret || '').trim();
-        if (v.length > 256) return json({ error: '客户端机密过长（最多 256 字符）' }, 400);
-        await setSetting(db, 'ms_client_secret', v);
-        await logActivity(db, 'system', '微软邮箱客户端机密已更新（' + maskToken(v) + '）');
-      }
-      if (body.msClientSecretClear === '1') {
-        await setSetting(db, 'ms_client_secret', '');
-        await logActivity(db, 'system', '微软邮箱客户端机密已清除');
-      }
-      if (body.msRefreshToken !== undefined && String(body.msRefreshToken || '').trim() !== '') {
-        const v = String(body.msRefreshToken || '').trim();
-        if (v.length > 2048) return json({ error: '刷新令牌过长（最多 2048 字符）' }, 400);
-        await setSetting(db, 'ms_refresh_token', v);
-        await logActivity(db, 'system', '微软邮箱刷新令牌已更新（' + maskToken(v) + '）');
-      }
-      if (body.msRefreshTokenClear === '1') {
-        await setSetting(db, 'ms_refresh_token', '');
-        await logActivity(db, 'system', '微软邮箱刷新令牌已清除');
-      }
-      return json({ ok: true, msGraph: await msGraphSettings(db) });
     }
     if (body.tgBotToken !== undefined || body.tgChatId !== undefined || body.tgBotTokenClear !== undefined) {
       // Telegram Bot 预留配置模块：只保存配置，不发起任何外部调用

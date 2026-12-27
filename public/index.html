@@ -448,26 +448,6 @@
             </div>
           </div>
           <div class="panel">
-            <div class="panel-head">微软邮箱设置（Graph API）</div>
-            <div class="panel-body">
-              <div class="hint" style="margin:0 0 10px">预留配置：Microsoft Graph API 对接微软邮箱的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。<b>公共客户端</b>（无需机密，桌面 / 移动 / CLI / SPA 等自己注册的应用，机密留空）和<b>机密客户端</b>（自己注册的 Web 应用，填客户端机密）都兼容。租户固定为 <b>common</b>（个人与工作 / 学校账号均可登录）。</div>
-              <div class="settings-block">
-                <div class="settings-sub">应用凭据</div>
-                <div class="form-row">
-                  <input class="field" id="set-ms-client-id" placeholder="Client ID（应用程序 ID，公共或机密客户端均可）" autocomplete="off">
-                </div>
-                <input class="field" id="set-ms-client-secret" type="password" data-secret placeholder="客户端机密（可选：自己注册的私有应用才需要，公共 Client ID 留空）" autocomplete="off">
-                <input class="field" id="set-ms-refresh" type="password" data-secret placeholder="刷新令牌（Refresh Token）" autocomplete="off">
-                <div class="hint">凭据只保存在本站数据库，接口仅返回掩码回显；输入框留空保存 = 不修改，点对应「清除」按钮删除。注意：刷新令牌每次使用都会轮换，接入功能后需自动保存最新值。</div>
-                <div style="display:flex;gap:10px">
-                  <button class="btn btn-danger" id="set-ms-clear" style="display:none">清除机密</button>
-                  <button class="btn btn-danger" id="set-ms-clear-rt" style="display:none">清除刷新令牌</button>
-                  <button class="btn btn-primary" id="set-ms-save" style="margin-left:auto">保存微软邮箱设置</button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="panel">
             <div class="panel-head">Telegram Bot设置</div>
             <div class="panel-body">
               <div class="hint" style="margin:0 0 10px">预留配置：Telegram Bot 的凭据暂存处，<b>具体用途待定，当前只保存配置、不发起任何调用</b>。Bot Token 向 @BotFather 发送 /newbot 获取；Chat ID 可填群组/频道 ID（负数，如 -100xxxxxxxxxx）或 @用户名。</div>
@@ -870,7 +850,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.623d6b71.js"></script>
+<script src="/assets/admin.814e9d97.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

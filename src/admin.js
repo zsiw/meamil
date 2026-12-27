@@ -1905,7 +1905,6 @@ async function loadSettings(){
     updateRecvApiSwitch();
     $('set-apikey').value = (d.recvApi && d.recvApi.key) || '';
     updateKrLink();
-    fillMsGraph(d.msGraph || {});
     fillTelegramBot(d.telegramBot || {});
     S.cfConfigured = !!(d.cf && d.cf.configured);
     S.cfToken = (d.cf && d.cf.token) || '';
@@ -1975,48 +1974,7 @@ function updateKrLink(){
   }
 }
 
-/* ---- 预留配置模块：微软邮箱（Graph API）/ Telegram Bot —— 只保存配置，不发起任何外部调用 ---- */
-function fillMsGraph(m){
-  $('set-ms-client-id').value = m.client_id || '';
-  $('set-ms-client-secret').value = '';
-  $('set-ms-client-secret').placeholder = m.secret_set ? ('客户端机密（已保存 ' + m.secret_masked + '，留空不修改）') : '客户端机密（可选：自己注册的私有应用才需要）';
-  $('set-ms-refresh').value = '';
-  $('set-ms-refresh').placeholder = m.refresh_token_set ? ('刷新令牌（已保存 ' + m.refresh_token_masked + '，留空不修改）') : '刷新令牌（Refresh Token）';
-  $('set-ms-clear').style.display = m.secret_set ? '' : 'none';
-  $('set-ms-clear-rt').style.display = m.refresh_token_set ? '' : 'none';
-}
-
-async function saveMsGraph(){
-  try {
-    var body = {
-      msClientId: $('set-ms-client-id').value.trim(),
-    };
-    var sec = $('set-ms-client-secret').value.trim();
-    if (sec) body.msClientSecret = sec;
-    var rt = $('set-ms-refresh').value.trim();
-    if (rt) body.msRefreshToken = rt;
-    var r = await api('/api/settings', { method: 'POST', body: body });
-    if (r && r.msGraph) fillMsGraph(r.msGraph);
-    toast('微软邮箱设置已保存');
-  } catch (e) {}
-}
-
-async function clearMsSecret(){
-  try {
-    var r = await api('/api/settings', { method: 'POST', body: { msClientSecretClear: '1' } });
-    if (r && r.msGraph) fillMsGraph(r.msGraph);
-    toast('客户端机密已清除');
-  } catch (e) {}
-}
-
-async function clearMsRefresh(){
-  try {
-    var r = await api('/api/settings', { method: 'POST', body: { msRefreshTokenClear: '1' } });
-    if (r && r.msGraph) fillMsGraph(r.msGraph);
-    toast('刷新令牌已清除');
-  } catch (e) {}
-}
-
+/* ---- 预留配置模块：Telegram Bot —— 只保存配置，不发起任何外部调用 ---- */
 function fillTelegramBot(t){
   $('set-tg-token').value = '';
   $('set-tg-token').placeholder = t.token_set ? ('Bot Token（已保存 ' + t.token_masked + '，留空不修改）') : 'Bot Token（123456789:AAF… 格式）';
@@ -2385,9 +2343,6 @@ function bind(){
     if (this.getAttribute('data-empty')) { e.preventDefault(); toast('请先在下方设置收码 API key'); }
   });
   $('set-apikey').addEventListener('input', updateKrLink);
-  $('set-ms-save').addEventListener('click', saveMsGraph);
-  $('set-ms-clear').addEventListener('click', clearMsSecret);
-  $('set-ms-clear-rt').addEventListener('click', clearMsRefresh);
   $('set-tg-save').addEventListener('click', saveTelegramBot);
   $('set-tg-clear').addEventListener('click', clearTgToken);
   /* 收码规则（系统设置卡片） */
