@@ -1,9 +1,9 @@
 /**
  * 预留配置模块测试（node --experimental-sqlite test/settings-ext.test.mjs）
  *
- * 覆盖「Telegram Bot设置」后台设置：
- *   1. GET /api/settings 返回结构（密钥仅掩码回显，不回传明文）
- *   2. POST 保存 / 校验拒绝 / 空值不修改 / 显式清除
+ * 覆盖「预留配置模块」后台设置（已移除模块的验证 + 鉴权）：
+ *   1. 已移除模块（Telegram Bot / 微软邮箱）GET 不再返回、POST 写入被忽略、数据库无残留
+ *   2. 未登录写入设置被拒绝（401）
  *
  * 零依赖（仅用 Node 内置 node:sqlite），退出码 0 = 通过。
  */
@@ -99,36 +99,17 @@ const login = await call('/api/login', { method: 'POST', body: { username: 'admi
 const H = { cookie: 'meamil' + '_session=' + login.body.token };
 ok(!!login.body.token, '登录拿会话');
 
-/* ---------------- GET 初始结构 ---------------- */
+/* ---------------- Telegram Bot 预留配置模块已整体移除 ---------------- */
 let r = await call('/api/settings', { headers: H });
-eq(r.body.telegramBot, { chat_id: '', token_masked: '', token_set: false }, 'GET：telegramBot 初始为空结构');
-
-/* ---------------- Telegram Bot ---------------- */
-const TG_TOKEN = '123456789:AAF-TelegramBotToken_0123456789';
-r = await call('/api/settings', { method: 'POST', headers: H, body: { tgBotToken: TG_TOKEN, tgChatId: '-1001234567890' } });
-eq(r.status, 200, 'tg：token/chat_id 保存成功');
-eq(r.body.telegramBot.chat_id, '-1001234567890', 'tg：chat_id 回显');
-ok(r.body.telegramBot.token_masked !== TG_TOKEN && r.body.telegramBot.token_masked.includes('******'), 'tg：POST 响应仅掩码');
-
-r = await call('/api/settings', { headers: H });
-ok(!r.raw.includes(TG_TOKEN), 'tg：GET 不回传 Token 明文');
-
-r = await call('/api/settings', { method: 'POST', headers: H, body: { tgBotToken: 'not-a-token' } });
-eq(r.status, 400, 'tg：Token 格式错误被拒绝');
-r = await call('/api/settings', { method: 'POST', headers: H, body: { tgChatId: '群组' } });
-eq(r.status, 400, 'tg：Chat ID 格式错误被拒绝');
-
-r = await call('/api/settings', { method: 'POST', headers: H, body: { tgChatId: '@my_channel' } });
-eq(r.body.telegramBot.chat_id, '@my_channel', 'tg：@用户名 形式 Chat ID 放行');
-
-r = await call('/api/settings', { method: 'POST', headers: H, body: { tgBotToken: '' } });
-eq(r.body.telegramBot.token_set, true, 'tg：留空保存 = 不修改');
-
-r = await call('/api/settings', { method: 'POST', headers: H, body: { tgBotTokenClear: '1' } });
-eq(r.body.telegramBot.token_set, false, 'tg：清除 Token 后 token_set = false');
+eq(r.body.telegramBot, undefined, 'tg：GET 不再返回 telegramBot 结构');
+ok(!r.raw.includes('telegramBot'), 'tg：GET 响应不含 telegramBot 残留');
+r = await call('/api/settings', { method: 'POST', headers: H, body: { tgBotToken: '123456789:AAF-TelegramBotToken_0123456789', tgChatId: '-1001234567890' } });
+eq(r.body.telegramBot, undefined, 'tg：POST 写入 tgBotToken/tgChatId 已被忽略（无处可存）');
+eq((await getSettingValue('tg_bot_token')) ?? '', '', 'tg：数据库无 tg_bot_token 残留');
+eq((await getSettingValue('tg_chat_id')) ?? '', '', 'tg：数据库无 tg_chat_id 残留');
 
 /* ---------------- 未登录 401 ---------------- */
-r = await call('/api/settings', { method: 'POST', body: { tgChatId: 'x' } });
+r = await call('/api/settings', { method: 'POST', body: { mailTime: 'china' } });
 eq(r.status, 401, '未登录写入设置被拒绝');
 
 /* ---------------- 微软邮箱（Graph API）模块已整体移除 ---------------- */

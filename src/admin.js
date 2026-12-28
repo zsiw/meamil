@@ -1917,7 +1917,6 @@ async function loadSettings(){
     updateRecvApiSwitch();
     $('set-apikey').value = (d.recvApi && d.recvApi.key) || '';
     updateKrLink();
-    fillTelegramBot(d.telegramBot || {});
     fillTelegramLogin(d.telegramLogin || {});
     S.cfConfigured = !!(d.cf && d.cf.configured);
     S.cfToken = (d.cf && d.cf.token) || '';
@@ -2035,32 +2034,6 @@ async function clearTgLoginToken(){
   } catch (e) {}
 }
 
-/* ---- 预留配置模块：Telegram Bot —— 只保存配置，不发起任何外部调用 ---- */
-function fillTelegramBot(t){
-  $('set-tg-token').value = '';
-  $('set-tg-token').placeholder = t.token_set ? ('Bot Token（已保存 ' + t.token_masked + '，留空不修改）') : 'Bot Token（123456789:AAF… 格式）';
-  $('set-tg-chat').value = t.chat_id || '';
-  $('set-tg-clear').style.display = t.token_set ? '' : 'none';
-}
-
-async function saveTelegramBot(){
-  try {
-    var body = { tgChatId: $('set-tg-chat').value.trim() };
-    var tok = $('set-tg-token').value.trim();
-    if (tok) body.tgBotToken = tok;
-    var r = await api('/api/settings', { method: 'POST', body: body });
-    if (r && r.telegramBot) fillTelegramBot(r.telegramBot);
-    toast('Telegram Bot 设置已保存');
-  } catch (e) {}
-}
-
-async function clearTgToken(){
-  try {
-    var r = await api('/api/settings', { method: 'POST', body: { tgBotTokenClear: '1' } });
-    if (r && r.telegramBot) fillTelegramBot(r.telegramBot);
-    toast('Bot Token 已清除');
-  } catch (e) {}
-}
 
 // 收码 API 开关：点击即时保存（乐观更新，失败回滚）；首次开启自动生成 key
 async function toggleRecvApi(){
@@ -2396,8 +2369,6 @@ function bind(){
     if (this.getAttribute('data-empty')) { e.preventDefault(); toast('请先在下方设置收码 API key'); }
   });
   $('set-apikey').addEventListener('input', updateKrLink);
-  $('set-tg-save').addEventListener('click', saveTelegramBot);
-  $('set-tg-clear').addEventListener('click', clearTgToken);
   $('set-tglogin').addEventListener('click', toggleTgLogin);
   $('set-tglogin-save').addEventListener('click', saveTelegramLogin);
   $('set-tglogin-clear').addEventListener('click', clearTgLoginToken);

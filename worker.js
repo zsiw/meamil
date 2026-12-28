@@ -454,16 +454,6 @@ function maskToken(token) {
   return token.slice(0, 6) + '******' + token.slice(-4);
 }
 
-/* 预留配置模块：Telegram Bot —— 目前只保存配置，不发起任何外部调用；
-   密钥类字段仅返回掩码给后台回显 */
-async function telegramBotSettings(db) {
-  return {
-    chat_id: await getSetting(db, 'tg_chat_id', ''),
-    token_masked: maskToken(await getSetting(db, 'tg_bot_token', '')),
-    token_set: !!(await getSetting(db, 'tg_bot_token', '')),
-  };
-}
-
 /* 第三方账号登录：Telegram 登录配置（开启开关 + Bot 用户名/Token，用于登录签名校验）；
    密钥类字段仅返回掩码给后台回显 */
 async function telegramLoginSettings(db) {
@@ -1558,7 +1548,6 @@ async function handleApi(request, env, url) {
         key: await getSetting(db, RECV_KEY_SETTING, ''), // 回显用：仅返回给已登录的管理员会话
         masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
       },
-      telegramBot: await telegramBotSettings(db),
       telegramLogin: await telegramLoginSettings(db),
     });
   }
@@ -1636,25 +1625,6 @@ async function handleApi(request, env, url) {
           masked: maskToken(await getSetting(db, RECV_KEY_SETTING, '')),
         },
       });
-    }
-    if (body.tgBotToken !== undefined || body.tgChatId !== undefined || body.tgBotTokenClear !== undefined) {
-      // Telegram Bot 预留配置模块：只保存配置，不发起任何外部调用
-      if (body.tgBotToken !== undefined && String(body.tgBotToken || '').trim() !== '') {
-        const v = String(body.tgBotToken || '').trim();
-        if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(v)) return json({ error: 'Bot Token 格式不正确（应形如 123456789:AAF…）' }, 400);
-        await setSetting(db, 'tg_bot_token', v);
-        await logActivity(db, 'system', 'Telegram Bot Token 已更新（' + maskToken(v) + '）');
-      }
-      if (body.tgChatId !== undefined) {
-        const v = String(body.tgChatId || '').trim();
-        if (v && !/^-?\d{3,}$/.test(v) && !/^@[A-Za-z0-9_]{4,}$/.test(v)) return json({ error: 'Chat ID 格式不正确（负数群组/频道 ID 或 @用户名）' }, 400);
-        await setSetting(db, 'tg_chat_id', v);
-      }
-      if (body.tgBotTokenClear === '1') {
-        await setSetting(db, 'tg_bot_token', '');
-        await logActivity(db, 'system', 'Telegram Bot Token 已清除');
-      }
-      return json({ ok: true, telegramBot: await telegramBotSettings(db) });
     }
     if (body.tgLoginEnabled !== undefined || body.tgLoginBot !== undefined || body.tgLoginBotToken !== undefined || body.tgLoginBotTokenClear !== undefined) {
       // 第三方账号登录：Telegram 登录配置（当前只保存开关与配置，登录对接后续实现）

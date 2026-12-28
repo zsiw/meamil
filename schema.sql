@@ -88,7 +88,6 @@ CREATE INDEX IF NOT EXISTS idx_emails_from ON emails (from_addr);
 --   recvApi = 收码 API 功能开关（'0' 关 / '1' 开，关=全部收码路由 401）
 --   apiKey = 收码 API 共用 key（5 种传法，fail-closed）
 --   publicToken = /public/genToken 签发的动态令牌（单活）
---   tg_bot_token / tg_chat_id = 「Telegram Bot设置」发消息预留配置（只存不调）
 --   tg_login_enabled / tg_login_bot / tg_login_bot_token = 「第三方账号登录」Telegram 登录（开关 / Bot 用户名 / Bot Token，授权登录对接后续）
 --   ms_client_id / ms_client_secret / ms_refresh_token = 已随「微软邮箱设置（Graph API）」模块整体移除，
 --              代码零引用，且 initDB 每次初始化都会 DELETE 这三个键，旧库凭据不会残留
