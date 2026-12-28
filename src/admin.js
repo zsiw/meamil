@@ -1280,7 +1280,7 @@ async function saveMbRandom(){
 /* ================= 转发设置（邮箱 / Telegram 统一转发管理） =================
  * 工具栏：添加转发 / 搜索（邮箱-TG、规则名称、TGBot 名称）/ 状态筛选（9 项）/
  * 刷新 / 批量删除 / 导出 / 导入 / TGBot 设置；最右侧「共 X 个转发」。
- * 列表：复选框 | 邮箱/TG | 规则名称 | 转发数量 | 运行状态 | 添加时间 | 剩余时间 | 有效状态 | 操作。
+ * 列表：复选框 | 邮箱/TG | 规则名称 | 转发数量 | 运行状态 | 添加时间 | 剩余时间（含有效状态） | 操作。
  * 弹窗复用项目现有样式：添加邮箱（邮箱+验证+验证码+确认）/ 添加 TG（类型+标识+Bot 多选），
  * 两种模式共用规则配置（规则名称/发件人/收件人/主题/正文/匹配方式/屏蔽清单组/截断/有效时长）。
  * 编辑=回填原配置；复制=「复制新建」标题、未修改不允许创建、相同配置不允许重复创建。 */
@@ -1304,24 +1304,23 @@ async function loadForwards(){
     if (S.fwPage > pages) S.fwPage = pages;
     renderForwards(items.slice((S.fwPage - 1) * size, S.fwPage * size));
     renderPager($('fw-pagination'), S.fwPage, pages, items.length, size, function(p){ S.fwPage = p; loadForwards(); }, function(sz){ S.fwSize = sz; S.fwPage = 1; loadForwards(); });
-  } catch (e) {}
+  } catch (e) {
+    if (seq !== fwLoadSeq) return;
+    // 不再吞错：列表拉不到就明说，否则页面只剩一张空表、无从判断是没数据还是接口挂了
+    toast('加载转发列表失败：' + ((e && e.message) || '网络错误'));
+  }
 }
 
-function fwValidTag(state){
-  if (state === 'permanent') return '<span class="tag tag-blue">永久</span>';
-  if (state === 'valid') return '<span class="tag tag-ok">有效</span>';
-  return '<span class="tag tag-off">已过期</span>';
-}
-
-function fwRemainText(it){
-  if (it.valid_state === 'permanent') return '永久';
-  if (it.valid_state === 'expired') return '已过期';
-  return it.remain_days + ' 天';
+/* 「剩余时间」一列同时表示有效状态：永久 / 剩 N 天（有效）/ 已过期 */
+function fwRemainTag(it){
+  if (it.valid_state === 'permanent') return '<span class="tag tag-blue">永久</span>';
+  if (it.valid_state === 'expired') return '<span class="tag tag-off">已过期</span>';
+  return '<span class="tag tag-ok" title="到期：' + esc(fmtTime(it.expires_at)) + '">剩 ' + it.remain_days + ' 天</span>';
 }
 
 function renderForwards(items){
   var html = '';
-  if (!items.length) html = '<tr><td colspan="9"><div class="empty">暂无转发</div></td></tr>';
+  if (!items.length) html = '<tr><td colspan="8"><div class="empty">暂无转发</div></td></tr>';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var checked = S.fwSel[it.id] ? ' checked' : '';
@@ -1333,6 +1332,8 @@ function renderForwards(items){
       var names = (it.bots || []).map(function(b){ return b.name; }).join('、');
       sub = '<div class="fw-sub">' + esc(FW_TG_TYPE_LABEL[it.tg_type] || '') + (names ? '　Bot：' + esc(names) : '') + '</div>';
     }
+    // 上次转发失败原因直接铺在目标下面，“为什么没反应”不用再翻活动日志
+    if (it.last_error) sub += '<div class="fw-sub fw-err" title="' + esc(it.last_error) + '">⚠ ' + esc(it.last_error) + '</div>';
     html += '<tr>' +
       '<td><input type="checkbox" class="checkbox fw-check" data-id="' + it.id + '"' + checked + '></td>' +
       '<td><div class="fw-target">' + kindTag + '<span class="cp-text" data-cp="' + esc(it.target) + '" title="点击复制">' + esc(it.target) + '</span></div>' + sub + '</td>' +
@@ -1340,8 +1341,7 @@ function renderForwards(items){
       '<td class="col-c">' + it.fwd_count + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
-      '<td class="col-c">' + fwRemainText(it) + '</td>' +
-      '<td class="col-c">' + fwValidTag(it.valid_state) + '</td>' +
+      '<td class="col-c">' + fwRemainTag(it) + '</td>' +
       '<td class="col-r"><div class="row-actions"><button class="act fw-edit" data-id="' + it.id + '">编辑</button><button class="act fw-copy" data-id="' + it.id + '" title="复制新建（自动填充原配置）">📋 复制</button><button class="act danger fw-del" data-id="' + it.id + '" title="删除该转发">删除</button></div></td>' +
       '</tr>';
   }

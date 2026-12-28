@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.6830e391.css">
+<link rel="stylesheet" href="/assets/admin.32ace568.css">
 </head>
 <body>
 
@@ -282,7 +282,6 @@
                   <th class="col-c">运行状态</th>
                   <th class="col-c">添加时间</th>
                   <th class="col-c">剩余时间</th>
-                  <th class="col-c">有效状态</th>
                   <th class="col-r">操作</th>
                 </tr>
               </thead>
@@ -895,7 +894,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
         <div class="mbr-dom-list" id="fw-bots-list"></div>
       </div>
       <div class="ru-row"><span class="ru-lab">规则名称</span><input class="field" id="fw-name" placeholder="规则名称（必填）"></div>
-      <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="fw-sender" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
+      <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="fw-sender" placeholder="匹配邮箱地址关键字，多个用 | 分隔；四项全空 = 转发所有邮件"></div>
       <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="fw-recipient" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
       <div class="ru-row"><span class="ru-lab">主题</span><input class="field" id="fw-subject" placeholder="匹配主题关键字，多个用 | 分隔"></div>
       <div class="ru-row"><span class="ru-lab">正文</span><input class="field" id="fw-body" placeholder="多关键词用 | 分隔"></div>
@@ -904,7 +903,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
         <label><input type="radio" name="fw-match" value="equal" checked> 全部匹配</label>
         <label><input type="radio" name="fw-match" value="contains"> 任意匹配</label>
       </div>
-      <div class="hint" style="margin:6px 0 0">全部匹配：填写的发件人/收件人/主题/正文条件<b>全部满足</b>才转发；任意匹配：<b>任一条件满足</b>即转发。条件内都是关键字包含匹配，多关键词用 | 分隔。</div>
+      <div class="hint" style="margin:6px 0 0">全部匹配：填写的发件人/收件人/主题/正文条件<b>全部满足</b>才转发；任意匹配：<b>任一条件满足</b>即转发。条件内都是关键字包含匹配，多关键词用 | 分隔。<b>四项全空 = 转发所有邮件</b>（不分匹配方式）。</div>
       <div id="fw-block-wrap" style="margin-top:12px">
         <div class="radio-line" style="margin-bottom:4px">
           <span>屏蔽清单组</span>
@@ -1068,7 +1067,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.181e6fdf.js"></script>
+<script src="/assets/admin.15d0af68.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

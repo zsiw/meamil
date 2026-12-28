@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS forwards (
   sender      TEXT DEFAULT '',            -- 发件人匹配（关键字包含，| 分隔多关键词）
   recipient   TEXT DEFAULT '',            -- 收件人匹配
   subject     TEXT DEFAULT '',            -- 主题匹配
-  body        TEXT DEFAULT '',            -- 正文匹配
+  body        TEXT DEFAULT '',            -- 正文匹配；四项全空 = 转发所有邮件（catch-all）
   match_type  TEXT DEFAULT 'contains',    -- equal=全部匹配 / contains=任意匹配（条件内均为包含匹配）
   block_list  TEXT DEFAULT '[]',          -- 屏蔽清单组：[{start,end}] JSON（转发正文删段）
   show_chars  INTEGER DEFAULT 500,        -- 截断，显示字符数（转发正文截断上限）
@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS forwards (
   expires_at  TEXT,                       -- 到期时间（永久为 NULL；过期不再转发）
   status      INTEGER DEFAULT 1,          -- 运行状态：已启动/未启动
   fwd_count   INTEGER DEFAULT 0,          -- 转发数量（累计成功转发次数）
+  last_error  TEXT DEFAULT '',            -- 上次转发失败原因（成功后清空），列表直接可见
   created_at  TEXT
 );
 

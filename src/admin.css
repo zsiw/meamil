@@ -799,6 +799,7 @@ td.col-r .act { justify-content: center; }
 .tag-blue { background: #eef1ff; color: #4b5cf5; }
 .fw-target { display: flex; align-items: center; }
 .fw-sub { margin-top: 4px; color: var(--text-3); font-size: 12px; }
+.fw-sub.fw-err { color: #cf1322; cursor: help; }
 .fw-verify-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .fw-verify-row .field { flex: 1; min-width: 0; margin-top: 0; }
 .fw-verify-row .btn { flex-shrink: 0; }

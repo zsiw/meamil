@@ -7,10 +7,14 @@
  *       搜索（邮箱-TG、规则名称、TGBot 名称）、状态筛选（9 项）、批量导入（跳过/失败明细）、
  *       转发引擎（worker.email 收信 → 匹配 → 屏蔽清单/截断 → TG 主题+「日期时间 | 纯文本正文」、
  *                 邮箱 raw MIME 主题/正文 → fwd_count 计数 → 停用/过期不转发）。
+ *       回归：四项匹配全空 = 转发所有邮件（旧版判「至少填写一项」→ 400）、
+ *             发信失败原因写入 last_error 并随列表返回、
+ *             EmailMessage 必须用 (from, to, raw) 三个位置参数构造（传对象 → 永远发不出去）。
  * 外网（Telegram / Cloudflare / dash.cloudflare.com）全部用 fetch 桩替代，结果确定。
  * 零依赖（仅 Node 内置 node:sqlite），退出码 0 = 通过。
  */
 import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
 
 let freshSeq = 0;
 async function freshWorker() {
@@ -278,12 +282,15 @@ async function main() {
   });
   eq(r.status, 400, 'TG 未选 Bot → 400');
 
+  // 四项匹配全空 = 转发所有邮件（catch-all），不再判「至少填写一项」（旧版这里 400）
   r = await call(worker, env, '/api/forwards', {
     method: 'POST',
     body: { ...tgBase, name: '无匹配', sender: '', recipient: '', subject: '', body: '' },
     headers: H(cookie),
   });
-  eq(r.status, 400, '发件人/收件人/主题/正文全空 → 400');
+  eq(r.status, 200, '发件人/收件人/主题/正文全空 → 允许创建（= 转发所有邮件）');
+  // 用完即删，不干扰后面的数量断言（数量语义在第 8 节单独验）
+  sqlite.prepare("DELETE FROM forwards WHERE name = '无匹配'").run();
 
   r = await call(worker, env, '/api/forwards', { method: 'POST', body: tgBase, headers: H(cookie) });
   eq(r.status, 400, '相同配置拒绝重复创建');
@@ -484,6 +491,51 @@ async function main() {
   eq(r.body.ok, true, 'TGBot 批量删除 ok');
   r = await call(worker, env, '/api/tgbots', { headers: H(cookie) });
   eq(r.body.items.length, 0, 'TGBot 已清空');
+
+  /* ================= 8. 回归：四项全空 = 转发所有邮件 / 发信失败写 last_error ================= */
+  // 旧版把「发件人/收件人/主题/正文」判为至少填一项，全空直接 400 → 前台只剩一张空表“没反应”
+  r = await call(worker, env, '/api/forwards', {
+    method: 'POST',
+    body: { kind: 'email', target: 'ready@example.net', name: '全部转发', match_type: 'equal', show_chars: 500, valid_days: 0, status: 1 },
+    headers: H(cookie),
+  });
+  eq(r.status, 200, '四项全空允许创建（= 转发所有邮件）');
+  eq(r.body.error, undefined, '不再报「发件人、收件人、主题、正文至少填写一项」');
+
+  // 引擎：全空配置对任意来信都命中（与 match_type 无关）
+  sent.length = 0;
+  sqlite.prepare("UPDATE forwards SET expires_at = NULL WHERE name = '全部转发'").run();
+  const waitList4 = [];
+  await worker.email(
+    { to: 'a@example.com', from: 'nobody@x.com', raw: rawMime('随便什么主题', '随便什么正文') },
+    env,
+    { waitUntil: (p) => waitList4.push(Promise.resolve(p).catch(() => {})) }
+  );
+  await Promise.all(waitList4);
+  eq(sent.length, 1, '全空配置命中任意来信并转发 1 封');
+  eq(sqlite.prepare("SELECT last_error FROM forwards WHERE name = '全部转发'").get().last_error, '', '转发成功后 last_error 清空');
+
+  // 发信失败 → 原因写入 last_error 并随列表返回（不用翻活动日志也能查到“为什么没反应”）
+  const realSend = env.SEND_EMAIL.send;
+  env.SEND_EMAIL.send = async () => {
+    throw new Error('模拟发信失败');
+  };
+  const waitList5 = [];
+  await worker.email(
+    { to: 'a@example.com', from: 'nobody@x.com', raw: rawMime('失败测试', '正文') },
+    env,
+    { waitUntil: (p) => waitList5.push(Promise.resolve(p).catch(() => {})) }
+  );
+  await Promise.all(waitList5);
+  env.SEND_EMAIL.send = realSend;
+  const errRow = (await call(worker, env, '/api/forwards?q=' + encodeURIComponent('全部转发'), { headers: H(cookie) })).body.items[0];
+  ok(errRow && String(errRow.last_error).indexOf('模拟发信失败') >= 0, '发信失败原因写入 last_error 并随列表返回');
+
+  // EmailMessage 构造函数是 (from, to, raw) 三个位置参数：传对象会被当成 from 而直接抛错，
+  // 导致邮箱转发“永远没反应”（Node 测试环境 import 不到 cloudflare:email，只能用源码断言锁住）
+  const workerSrc = readFileSync(new URL('../worker.js', import.meta.url), 'utf8');
+  ok(/new mod\.EmailMessage\(from,\s*to,\s*raw\)/.test(workerSrc), 'EmailMessage 用 (from, to, raw) 三个位置参数构造');
+  ok(!/new mod\.EmailMessage\(\s*\{/.test(workerSrc), 'EmailMessage 不再传单个对象参数');
 
   /* ---------------- 汇总 ---------------- */
   if (failures.length) {

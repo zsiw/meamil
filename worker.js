@@ -299,7 +299,7 @@ async function initDB(db) {
     ),
     // 「转发设置」：邮箱 / Telegram 统一转发配置（全新建表，无迁移）
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS forwards (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, target TEXT NOT NULL, tg_type TEXT DEFAULT \'\', bot_ids TEXT DEFAULT \'[]\', name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', subject TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500, valid_days INTEGER DEFAULT 0, expires_at TEXT, status INTEGER DEFAULT 1, fwd_count INTEGER DEFAULT 0, created_at TEXT)'
+      'CREATE TABLE IF NOT EXISTS forwards (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, target TEXT NOT NULL, tg_type TEXT DEFAULT \'\', bot_ids TEXT DEFAULT \'[]\', name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', subject TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500, valid_days INTEGER DEFAULT 0, expires_at TEXT, status INTEGER DEFAULT 1, fwd_count INTEGER DEFAULT 0, last_error TEXT DEFAULT \'\', created_at TEXT)'
     ),
     db.prepare(
       'CREATE TABLE IF NOT EXISTS tg_bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, username TEXT DEFAULT \'\', token TEXT NOT NULL, status INTEGER DEFAULT 1, created_at TEXT)'
@@ -2498,7 +2498,9 @@ function ruleFieldHit(value, keywords) {
 /* 匹配判定（match_type 决定四个条件的组合方式）：
    等值（equal）：发件人/收件人/主题/正文 填了的条件全部命中才通过（“要一致才通过”）
    包含（contains）：填了的条件任一命中即通过（“只要一个是对的就通过”）
-   每个条件都是关键字包含匹配（发件人/收件人 = 邮箱地址关键字）；多关键词都用 | 分隔、条件内为或 */
+   每个条件都是关键字包含匹配（发件人/收件人 = 邮箱地址关键字）；多关键词都用 | 分隔、条件内为或
+   四个条件全空 = 匹配所有邮件（catch-all）。规则管理/收码规则入库时强制至少一项，
+   只有「转发配置」允许全空（“把所有来信都转发走”是最常见的诉求）。 */
 function ruleMatchMail(rule, mail, cleanOf) {
   const hits = [];
   const senderKws = ruleKws(rule.sender);
@@ -2512,7 +2514,7 @@ function ruleMatchMail(rule, mail, cleanOf) {
     const text = cleanOf ? cleanOf(mail).lower : toCleanText(mail).toLowerCase();
     hits.push(ruleFieldHit(text, kws));
   }
-  if (!hits.length) return false; // 至少填一项（入库校验已保证）
+  if (!hits.length) return true; // 四项全空 = 转发所有邮件
   return rule.match_type === 'equal' ? hits.every(Boolean) : hits.some(Boolean);
 }
 
@@ -2731,8 +2733,9 @@ function isValidTgTarget(v) {
   return /^@?[A-Za-z][A-Za-z0-9_]{3,}$/.test(v) || /^-?\d{3,}$/.test(v);
 }
 
-/* 转发配置校验/归一化：与规则管理同一套字段语义（发件人/收件人/主题/正文 至少一项；关键字包含匹配，
-   | 分隔多关键词；block_list 开始/结尾组合）；有效时长 0 = 永久 */
+/* 转发配置校验/归一化：与规则管理同一套字段语义（关键字包含匹配，| 分隔多关键词；
+   block_list 开始/结尾组合）；发件人/收件人/主题/正文 四项全空 = 转发所有邮件；
+   有效时长 0 = 永久 */
 function normalizeForward(input, base) {
   const pick = (k, d) => (input[k] !== undefined ? String(input[k] ?? '') : base ? String(base[k] ?? '') : d);
   const kind = pick('kind', 'email').trim().toLowerCase() === 'tg' ? 'tg' : 'email';
@@ -2757,11 +2760,11 @@ function normalizeForward(input, base) {
   const name = pick('name', '').trim();
   if (!name) return { error: '规则名称不能为空' };
   if (name.length > 100) return { error: '规则名称最长 100 个字符' };
+  // 发件人/收件人/主题/正文 全部留空 = 转发所有邮件（catch-all），不再强制至少填一项
   const sender = pick('sender', '').trim();
   const recipient = pick('recipient', '').trim();
   const subject = pick('subject', '').trim();
   const body = pick('body', '').trim();
-  if (!sender && !recipient && !subject && !body) return { error: '发件人、收件人、主题、正文至少填写一项' };
   let mt = pick('match_type', 'contains').trim();
   mt = mt === 'equal' || mt === '等值' || mt === '全部匹配' ? 'equal' : 'contains';
   const blockRaw = input.block_list !== undefined ? input.block_list : base ? base.block_list : undefined;
@@ -2822,7 +2825,7 @@ async function insertForward(db, f) {
     .run();
 }
 
-/* 列表行输出：拼上 Bot 名称、剩余时间、有效状态（permanent/valid/expired） */
+/* 列表行输出：拼上 Bot 名称、剩余时间、有效状态（permanent/valid/expired）与上次转发失败原因 */
 function forwardRowOut(row, botMap) {
   let botIds = [];
   try { botIds = JSON.parse(row.bot_ids || '[]'); } catch (e) {}
@@ -2840,6 +2843,7 @@ function forwardRowOut(row, botMap) {
     subject: row.subject, body: row.body, match_type: row.match_type,
     block_list: row.block_list || '[]', show_chars: row.show_chars, valid_days: row.valid_days,
     expires_at: row.expires_at || '', status: row.status ? 1 : 0, fwd_count: row.fwd_count || 0,
+    last_error: row.last_error || '',
     created_at: row.created_at, valid_state, remain_days,
   };
 }
@@ -2972,20 +2976,26 @@ function fwdRawMime(fromAddr, fromName, to, subject, text) {
   return lines.join('\r\n');
 }
 
-/* 通过 send_email 绑定发信；返回 '' = 成功，否则错误说明。
-   cloudflare:email 动态 import（Cloudflare 运行时用标准 EmailMessage；测试/本地
-   Node 环境没有该模块时退化为同构对象，仅测试环境走这条）。 */
+/* 构造出站邮件：Cloudflare 运行时用 cloudflare:email 的 EmailMessage，
+   构造函数是 (from, to, raw) 三个位置参数，不是单个对象——传错会被当成 from 收到一个
+   对象而直接抛错。模块导入失败（测试/本地 Node）才退化为同构对象；构造失败不兜底，
+   直接抛给调用方以便把真实原因写进 last_error。 */
+async function fwdEmailMessage(from, to, raw) {
+  let mod = null;
+  try {
+    mod = await import('cloudflare:email');
+  } catch (e) {
+    mod = null;
+  }
+  if (!mod) return { from, to, raw };
+  return new mod.EmailMessage(from, to, raw);
+}
+
+/* 通过 send_email 绑定发信；返回 '' = 成功，否则错误说明。 */
 async function fwdSendEmailRaw(env, from, to, subject, text) {
   try {
     const raw = fwdRawMime(from, 'Meamil 转发', to, subject, text);
-    let msg;
-    try {
-      const mod = await import('cloudflare:email');
-      msg = new mod.EmailMessage({ from, to, raw });
-    } catch (e) {
-      msg = { from, to, raw };
-    }
-    await env.SEND_EMAIL.send(msg);
+    await env.SEND_EMAIL.send(await fwdEmailMessage(from, to, raw));
     return '';
   } catch (e) {
     return (e && e.message) || '发送失败';
@@ -3045,7 +3055,8 @@ function fwdBuildLine(row, mail, tz) {
 }
 
 /* 收信后转发主流程：逐条配置匹配 → 格式化 → 发送（邮件/TG）→ 成功计数 +1。
-   过期/未启动的配置直接跳过；单条失败不影响其它配置。 */
+   过期/未启动的配置直接跳过；单条失败不影响其它配置；成功/失败原因写回 last_error，
+   列表里直接可见（不翻活动日志也能查到“为什么没反应”）。 */
 async function processForwards(env, mail) {
   const db = env.db;
   const rows = (await db.prepare('SELECT * FROM forwards WHERE status = 1').all()).results || [];
@@ -3072,10 +3083,12 @@ async function processForwards(env, mail) {
       err = r.error;
     }
     if (ok) {
-      await db.prepare('UPDATE forwards SET fwd_count = fwd_count + 1 WHERE id = ?').bind(row.id).run();
+      await db.prepare('UPDATE forwards SET fwd_count = fwd_count + 1, last_error = \'\' WHERE id = ?').bind(row.id).run();
       await logActivity(db, 'forward', '转发成功 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '（' + subj + '）');
     } else {
-      await logActivity(db, 'forward', '转发失败 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + String(err).slice(0, 120));
+      const reason = String(err || '未知原因').slice(0, 200);
+      await db.prepare('UPDATE forwards SET last_error = ? WHERE id = ?').bind(reason, row.id).run();
+      await logActivity(db, 'forward', '转发失败 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + reason.slice(0, 120));
     }
   }
 }
