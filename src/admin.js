@@ -1580,7 +1580,7 @@ async function fwVerifyConfirm(){
   var email = $('fw-email').value.trim().toLowerCase();
   var code = $('fw-code').value.trim();
   if (!email) { toast('请先输入邮箱地址'); return; }
-  if (!code) { toast('请输入验证码（或粘贴 Cloudflare 验证链接）'); return; }
+  // 允许留空：已点过 Cloudflare 验证链接时直接点「确认」即可（服务端回查 CF 状态）
   $('fw-confirm-btn').disabled = true;
   try {
     var r = await api('/api/forwards/verify-confirm', { method: 'POST', body: { email: email, code: code } });

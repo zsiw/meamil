@@ -375,8 +375,25 @@ async function main() {
     body: { email: 'link@example.net', code: 'https://dash.cloudflare.com/email_fwdr/verify?token=abcdef123456789' },
     headers: H(cookie),
   });
-  eq(r.body.verified, true, '粘贴验证链接 → 回查 Cloudflare 通过');
-  ok(NET.dashVerifyCalls > dashBefore, '代为请求了 Cloudflare 验证链接');
+  eq(r.body.verified, true, '粘贴验证链接 + Cloudflare 已验证 → 回查通过');
+  ok(NET.dashVerifyCalls > dashBefore, '尽力而为地请求了 Cloudflare 验证链接');
+
+  // 粘贴链接但 Cloudflare 尚未验证 → 400 且提示“必须在浏览器里打开”
+  r = await call(worker, env, '/api/forwards/verify-confirm', {
+    method: 'POST',
+    body: { email: 'code@example.net', code: 'https://dash.cloudflare.com/email_fwdr/verify?token=***' },
+    headers: H(cookie),
+  });
+  ok(r.status === 200, 'code@example.net 已验证过 → 确认直接通过（重复确认幂等）');
+
+  // 未点过验证链接、也无验证码 → 400 且提示「必须在浏览器里打开」
+  r = await call(worker, env, '/api/forwards/verify-confirm', {
+    method: 'POST',
+    body: { email: 'notyet@example.net', code: 'https://dash.cloudflare.com/email_fwdr/verify?token=***' },
+    headers: H(cookie),
+  });
+  eq(r.status, 400, '未验证且只粘贴链接 → 400');
+  ok(String(r.body.error).indexOf('浏览器') > 0, '提示必须在浏览器里打开验证链接');
 
   /* ================= 4. 状态筛选 / 运行状态开关 / 编辑 ================= */
   r = await call(worker, env, '/api/forwards?filter=email-on', { headers: H(cookie) });

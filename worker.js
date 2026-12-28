@@ -1498,8 +1498,11 @@ async function handleApi(request, env, url) {
     // ① Cloudflare 目标地址已验证 → 直接通过
     const auth = await fwdCfAuth(db);
     let cfAddr = null;
+    let cfErr = '';
     if (auth.token && auth.account) {
-      cfAddr = await fwdCfFindAddress(auth.token, auth.account, email);
+      const found = await fwdCfFindAddress(auth.token, auth.account, email);
+      cfAddr = found.addr || null;
+      cfErr = found.error || '';
       if (cfAddr && cfAddr.verified) {
         await fwdMarkVerified(db, email, 'cf');
         await logActivity(db, 'forward', '邮箱验证通过（Cloudflare 已验证）：' + email);
@@ -1529,10 +1532,12 @@ async function handleApi(request, env, url) {
     let msg;
     if (codeSent) {
       msg = '验证码已发送到 ' + email + '，请查收后填入验证码并点「确认」';
+    } else if (cfErr) {
+      msg = '验证码直发失败（' + sendErr + '）；回查 Cloudflare 也失败：' + fwdCfErrHint(cfErr);
     } else if (auth.token && auth.account && !cfAddr) {
-      msg = '验证码直发失败（' + sendErr + '）。已向 Cloudflare 登记目标地址，验证邮件已发送到该邮箱：请点邮件里的「Verify email address」链接后回到此处点「确认」，也可把邮件里的验证链接/令牌粘贴到验证码框里确认';
+      msg = '验证码直发失败（' + sendErr + '）。已向 Cloudflare 登记目标地址，验证邮件已发送到该邮箱：请在邮箱里点「Verify email address」链接（或把链接粘到浏览器打开）完成验证后回到此处点「确认」';
     } else if (auth.token && auth.account) {
-      msg = '验证码直发失败（' + sendErr + '）。该邮箱在 Cloudflare 处于待验证状态：请点 Cloudflare 验证邮件里的链接，或把邮件里的验证链接/令牌粘贴到验证码框里点「确认」';
+      msg = '验证码直发失败（' + sendErr + '）。该邮箱在 Cloudflare 处于待验证状态：请在邮箱里点 Cloudflare 验证邮件里的链接（或把链接粘到浏览器打开）完成验证后回来点「确认」';
     } else {
       msg = '验证码直发失败（' + sendErr + '）。也未配置 Cloudflare API Token（「域名管理 → CF设置」），无法走 Cloudflare 验证：请先配置 CF Token（需 Email Routing Addresses 权限）并重试';
     }
@@ -1545,41 +1550,71 @@ async function handleApi(request, env, url) {
     if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return json({ error: '邮箱地址格式不正确' }, 400);
     const input = String(body.code || '').trim();
     const row = await db.prepare('SELECT * FROM fwd_verify WHERE email = ?').bind(email).first();
-    // ① 本站 6 位验证码
+    // 已验证过的邮箱重复点「确认」→ 幂等直接通过
+    if (row && row.verified_at) {
+      return json({ ok: true, verified: true, message: '该邮箱已验证，可直接添加' });
+    }
+    // ① 本站 6 位验证码（证明对该邮箱的控制权）
+    let codeOk = false;
     if (row && /^\d{6}$/.test(input) && row.code_hash && row.code_expires) {
       const tries = row.tries || 0;
       await db.prepare('UPDATE fwd_verify SET tries = tries + 1 WHERE email = ?').bind(email).run();
       const notExpired = Date.parse(row.code_expires) > Date.now();
       if (notExpired && tries < 5 && (await sha256Hex(input)) === row.code_hash) {
-        await fwdMarkVerified(db, email, 'code');
-        await logActivity(db, 'forward', '邮箱验证通过（验证码）：' + email);
-        return json({ ok: true, verified: true, message: '验证成功，可添加该邮箱' });
+        codeOk = true;
+      } else {
+        return json({ error: '验证码错误或已过期（第 ' + (tries + 1) + ' 次尝试）' }, 400);
       }
-      return json({ error: '验证码错误或已过期（第 ' + (tries + 1) + ' 次尝试）' }, 400);
     }
-    // ② 粘贴 Cloudflare 验证邮件里的链接/令牌 → 代为完成验证（固定域名，无 SSRF 风险）
+    // ② 粘贴的 Cloudflare 验证链接：dash 有反爬挑战，服务端代请求大概率被 403 拦（尽力而为，不指望）
     const cfTok = (function (s) {
       const m = String(s || '').match(/token=([A-Za-z0-9_-]{8,})/);
       if (m) return m[1];
       const t = String(s || '').trim();
       return /^[A-Za-z0-9_-]{20,}$/.test(t) ? t : '';
     })(input);
-    if (cfTok) {
+    if (cfTok && !codeOk) {
       try {
         await fetch('https://dash.cloudflare.com/email_fwdr/verify?token=' + encodeURIComponent(cfTok), { redirect: 'follow' });
       } catch (e) {}
     }
-    // ③ 回查 Cloudflare 目标地址状态（可能已在邮件里点过验证链接）
+    // ③ 回查 Cloudflare 目标地址状态（用户在浏览器里点过验证链接后，这里就能查到）
     const auth2 = await fwdCfAuth(db);
+    let cfVerified = false;
+    let cfErr = '';
     if (auth2.token && auth2.account) {
-      const addr = await fwdCfFindAddress(auth2.token, auth2.account, email);
-      if (addr && addr.verified) {
-        await fwdMarkVerified(db, email, 'cf');
-        await logActivity(db, 'forward', '邮箱验证通过（Cloudflare）：' + email);
-        return json({ ok: true, verified: true, message: '验证成功，可添加该邮箱' });
-      }
+      const found = await fwdCfFindAddress(auth2.token, auth2.account, email);
+      cfErr = found.error || '';
+      cfVerified = !!(found.addr && found.addr.verified);
     }
-    return json({ error: '验证失败：验证码错误或已过期；也可点击 Cloudflare 验证邮件里的链接后重试' }, 400);
+    if (cfVerified) {
+      await fwdMarkVerified(db, email, 'cf');
+      await logActivity(db, 'forward', '邮箱验证通过（Cloudflare）：' + email);
+      return json({ ok: true, verified: true, message: '验证成功（Cloudflare 已验证），可添加该邮箱' });
+    }
+    if (codeOk) {
+      // 验证码已证明邮箱控制权 → 放行；Cloudflare 未验证只提醒（免费版转发需 CF 已验证目标）
+      await fwdMarkVerified(db, email, 'code');
+      await logActivity(db, 'forward', '邮箱验证通过（验证码）：' + email);
+      const warn = !auth2.token
+        ? '（提示：未配置 CF API Token，免费版计划下邮件转发可能投递失败）'
+        : cfErr
+          ? '（提示：' + fwdCfErrHint(cfErr) + '）'
+          : '（提示：Cloudflare 目标地址尚未验证，免费版计划下邮件转发可能投递失败，建议在邮箱里点一下 Cloudflare 验证链接）';
+      return json({ ok: true, verified: true, message: '验证码验证成功，可添加该邮箱' + warn });
+    }
+    // ④ 都没通过：按原因给出可操作提示（不再让“粘贴链接”背锅）
+    let err;
+    if (cfTok) {
+      err = '尚未验证成功：验证链接必须在浏览器里打开（服务端代为打开会被 Cloudflare 拦截）。请把链接粘到浏览器地址栏回车、看到验证成功后，再回来点「确认」';
+    } else if (cfErr) {
+      err = '回查 Cloudflare 失败：' + fwdCfErrHint(cfErr);
+    } else if (!auth2.token) {
+      err = '未配置 Cloudflare API Token，无法回查验证状态：请填入 6 位验证码验证（点「验证」后查收邮件）';
+    } else {
+      err = '验证失败：验证码错误或已过期；若走 Cloudflare 验证，请在邮箱里点验证链接（或把链接粘到浏览器打开）后重试';
+    }
+    return json({ error: err }, 400);
   }
 
   if (path === '/api/forwards' && method === 'POST') {
@@ -2924,19 +2959,35 @@ async function fwdCfAuth(db) {
   return { token, account };
 }
 
-/* 查 Cloudflare 目标地址（Email Routing → 目标地址，账户级）；返回该地址记录（verified 非空 = 已验证） */
+/* 查 Cloudflare 目标地址（Email Routing → 目标地址，账户级）。
+   返回 { addr, error }：addr=该地址记录（verified 非空 = 已验证）；error=查询失败原因（权限/网络），供提示用 */
 async function fwdCfFindAddress(token, account, email) {
   let found = null;
+  let err = '';
   for (const v of ['true', 'false']) {
     const r = await cfFetch(token, '/accounts/' + account + '/email/routing/addresses?per_page=1000&verified=' + v);
-    if (!r.ok || !Array.isArray(r.result)) continue;
+    if (!r.ok) {
+      if (!err) err = r.error || '查询失败';
+      continue;
+    }
+    err = '';
+    if (!Array.isArray(r.result)) continue;
     for (const it of r.result) {
       if (String(it.email || '').toLowerCase() !== email) continue;
       if (!found || it.verified) found = it;
-      if (it.verified) return it;
+      if (it.verified) return { addr: found, error: '' };
     }
   }
-  return found;
+  return { addr: found, error: err };
+}
+
+/* CF 目标地址查询失败时的人话提示（Token 权限是高频坑） */
+function fwdCfErrHint(err) {
+  const m = String(err || '');
+  if (/permission|not allowed|authoriz|forbidden|403/i.test(m)) {
+    return 'CF API Token 缺少「Email Routing Addresses：Read」权限：请到「域名管理 → CF设置」编辑 Token 权限后重试';
+  }
+  return m || 'Cloudflare 接口查询失败';
 }
 
 async function fwdMarkVerified(db, email, source) {

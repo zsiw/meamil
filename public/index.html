@@ -878,11 +878,11 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
           <button class="btn btn-ghost" id="fw-verify-btn" type="button">验证</button>
         </div>
         <div class="fw-verify-row">
-          <input class="field" id="fw-code" placeholder="验证码（或 Cloudflare 验证邮件里的验证链接/令牌）" autocomplete="off">
+          <input class="field" id="fw-code" placeholder="验证码（6 位）；若已点过 Cloudflare 验证链接，可直接点「确认」" autocomplete="off">
           <button class="btn btn-ghost" id="fw-confirm-btn" type="button">确认</button>
         </div>
         <div class="hint" id="fw-verify-state" style="margin:6px 0 0">未验证：输入邮箱后点「验证」</div>
-        <div class="hint">验证流程：点「验证」→ Cloudflare 已验证则直接通过；否则给该邮箱发验证（Cloudflare 验证邮件 + 6 位验证码尽力直发），收到后填入验证码/验证链接点「确认」，<b>验证成功后才能添加</b>。</div>
+        <div class="hint">验证流程：点「验证」→ Cloudflare 已验证则直接通过；否则给该邮箱发验证（6 位验证码尽力直发 + Cloudflare 验证邮件）。收到后：<b>填 6 位验证码</b>点「确认」，或<b>在邮箱里点 Cloudflare 的「Verify email address」链接</b>（链接必须在浏览器里打开完成验证，服务端代开会被 Cloudflare 拦截）后回来点「确认」。<b>验证成功后才能添加</b>。</div>
       </div>
       <div id="fw-tg-wrap" style="display:none">
         <div class="radio-line" id="fw-tgtype-row">
@@ -1072,7 +1072,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.a5f56b51.js"></script>
+<script src="/assets/admin.4b470b14.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){
