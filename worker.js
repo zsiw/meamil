@@ -328,27 +328,6 @@ async function initDB(db) {
     ]);
     await logActivity(db, 'system', '系统初始化完成，默认账号 admin / 123456');
   }
-  // 存量库补列（幂等）：新建库这里什么都不会做
-  await ensureColumn(db, 'forwards', 'last_error', "TEXT DEFAULT ''");
-}
-
-/* 补齐缺失列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加列，存量库缺列会让后续
-   UPDATE 直接抛错（曾经一拡就中断转发循环、只剩第一条配置生效）。只加列不搬数据；
-   列名幂等，已存在则跳过。 */
-async function ensureColumn(db, table, name, ddl) {
-  let have = false;
-  try {
-    const rows = (await db.prepare('PRAGMA table_info(' + table + ')').all()).results || [];
-    have = rows.some((r) => r.name === name);
-  } catch (e) {
-    have = false;
-  }
-  if (have) return;
-  try {
-    await db.prepare('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + ddl).run();
-  } catch (e) {
-    // 列已存在（duplicate column name）或表结构异常：不阻断启动，后续查询会暴露真实问题
-  }
 }
 
 /* ---------------- 邮件保留期：自动清理旧邮件，防止撑爆 D1 ---------------- */
@@ -3076,10 +3055,12 @@ function fwdBuildLine(row, mail, tz) {
   return fmtPubPlainTime(mail.received_at, tz) + ' | ' + text;
 }
 
-/* 收信后转发主流程：逐条配置匹配 → 格式化 → 发送（邮件/TG）→ 成功计数 +1。
-   过期/未启动的配置直接跳过；**每条独立 try/catch，单条出错不影响其它配置**
-   （曾经一次 UPDATE 抛错就中断整段循环，导致一封来信只有一条转发生效）；
-   成功/失败原因写回 last_error，列表里直接可见。 */
+/* 收信后转发主流程：逐条配置匹配 → 格式化 → 发送（邮件/TG）→ 记账。
+   过期/未启动的配置直接跳过；**每条独立 try/catch，单条出错不影响其它配置**；
+   成功/失败原因写回 last_error，列表里直接可见。
+   注意：建表语句即最终 schema，不做自动迁移。旧库若缺 last_error 列，
+   记账会单独报错（不影响本次转发结果，更不中断后面的配置），
+   手工补列：ALTER TABLE forwards ADD COLUMN last_error TEXT DEFAULT ''; */
 async function processForwards(env, mail) {
   const db = env.db;
   const rows = (await db.prepare('SELECT * FROM forwards WHERE status = 1 ORDER BY id ASC').all()).results || [];
@@ -3106,16 +3087,23 @@ async function processForwards(env, mail) {
         ok = r.ok;
         err = r.error;
       }
-      if (ok) {
-        await db.prepare('UPDATE forwards SET fwd_count = fwd_count + 1, last_error = \'\' WHERE id = ?').bind(row.id).run();
-        await logActivity(db, 'forward', '转发成功 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '（' + subj + '）');
-      } else {
-        const reason = String(err || '未知原因').slice(0, 200);
-        await db.prepare('UPDATE forwards SET last_error = ? WHERE id = ?').bind(reason, row.id).run();
-        await logActivity(db, 'forward', '转发失败 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + reason.slice(0, 120));
+      const reason = ok ? '' : String(err || '未知原因').slice(0, 200);
+      // 先落事实（活动日志），再记账；两者分开容错，记账失败不能把已发生的事实也抹掉
+      await logActivity(
+        db,
+        'forward',
+        ok
+          ? '转发成功 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '（' + subj + '）'
+          : '转发失败 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + reason.slice(0, 120)
+      );
+      try {
+        if (ok) await db.prepare('UPDATE forwards SET fwd_count = fwd_count + 1, last_error = \'\' WHERE id = ?').bind(row.id).run();
+        else await db.prepare('UPDATE forwards SET last_error = ? WHERE id = ?').bind(reason, row.id).run();
+      } catch (e) {
+        await logActivity(db, 'forward', '记账失败（forwards 表缺 last_error 列？）：' + String((e && e.message) || e).slice(0, 120));
       }
     } catch (e) {
-      // 记账/发信链路异常也只影响本条：写日志后继续处理下一条
+      // 发信/匹配链路异常也只影响本条：写日志后继续处理下一条
       try {
         await logActivity(db, 'forward', '转发异常 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + String((e && e.message) || e).slice(0, 120));
       } catch (e2) {}

@@ -9,7 +9,8 @@
  *                 邮箱 raw MIME 主题/正文 → fwd_count 计数 → 停用/过期不转发）。
  *       回归：四项匹配全空 = 转发所有邮件（旧版判「至少填写一项」→ 400）、
  *             发信失败原因写入 last_error 并随列表返回、
- *             EmailMessage 必须用 (from, to, raw) 三个位置参数构造（传对象 → 永远发不出去）。
+ *             EmailMessage 必须用 (from, to, raw) 三个位置参数构造（传对象 → 永远发不出去）、
+ *             记账失败（如旧库缺 last_error 列）不得中断整段转发循环。
  * 外网（Telegram / Cloudflare / dash.cloudflare.com）全部用 fetch 桩替代，结果确定。
  * 零依赖（仅 Node 内置 node:sqlite），退出码 0 = 通过。
  */
@@ -537,10 +538,11 @@ async function main() {
   ok(/new mod\.EmailMessage\(from,\s*to,\s*raw\)/.test(workerSrc), 'EmailMessage 用 (from, to, raw) 三个位置参数构造');
   ok(!/new mod\.EmailMessage\(\s*\{/.test(workerSrc), 'EmailMessage 不再传单个对象参数');
 
-  /* ================= 9. 回归：存量库缺列不得中断转发循环 ================= */
-  // CREATE TABLE IF NOT EXISTS 不会给已存在的表加列：老库的 forwards 表里没有 last_error，
-  // 写 last_error / fwd_count 的 UPDATE 会抛错；曾经一抛就把整个 for 循环打断，
-  // 结果一封来信只有一条配置生效（表现为“邮箱能转、TG 不能转”或反过来）。
+  /* ================= 9. 回归：单条记账失败不得中断转发循环 ================= */
+  // 建表语句就是最终 schema，不做自动迁移。旧库的 forwards 可能缺 last_error 列，
+  // 记账的 UPDATE 会抛错；曾经一抛就把整个 for 循环打断，导致一封来信只有一条
+  // 配置生效（表现为“邮箱能转、TG 不能转”或反过来）。
+  // 约定：记账失败只影响记账本身，不影响本次转发结果，更不中断后面的配置。
   const worker2 = await freshWorker();
   const { sqlite: sq2, env: env2, sent: sent2 } = mkEnv();
   // 先手工建一张「旧版结构」的 forwards 表（无 last_error 列），模拟存量库
@@ -564,8 +566,13 @@ async function main() {
     { waitUntil: (p) => waitList6.push(Promise.resolve(p).catch(() => {})) }
   );
   await Promise.all(waitList6);
-  eq(sent2.length, 2, '存量库缺列时两条转发都要执行（单条写库失败不得中断循环）');
-  eq(sq2.prepare('SELECT COUNT(*) AS c FROM forwards WHERE fwd_count = 1').get().c, 2, '存量库自动补齐 last_error 列后 fwd_count 正常累计');
+  eq(sent2.length, 2, '缺列时两条转发都要执行（单条记账失败不得中断循环）');
+  const okLogs = sq2.prepare("SELECT COUNT(*) AS c FROM activity WHERE type='forward' AND detail LIKE '转发成功%'").get().c;
+  eq(okLogs, 2, '转发成功的事实照常写活动日志（不被记账失败抹掉）');
+  ok(
+    sq2.prepare("SELECT COUNT(*) AS c FROM activity WHERE detail LIKE '记账失败%缺 last_error 列%'").get().c >= 1,
+    '记账失败单独报错并指出缺列，方便手工补 SQL'
+  );
 
   /* ---------------- 汇总 ---------------- */
   if (failures.length) {
