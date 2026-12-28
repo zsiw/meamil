@@ -1513,7 +1513,7 @@ async function handleApi(request, env, url) {
     const code = randDigits(6);
     await db
       .prepare(
-        'INSERT INTO fwd_verify (email, code_hash, code_expires, tries, verified_at) VALUES (?,?,?,?,NULL) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, code_expires = excluded.code_expires, tries = 0'
+        'INSERT INTO fwd_verify (email, code_hash, code_expires, tries, verified_at) VALUES (?,?,?,0,NULL) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, code_expires = excluded.code_expires, tries = 0'
       )
       .bind(email, await sha256Hex(code), new Date(Date.now() + FWD_VERIFY_TTL_MS).toISOString())
       .run();
@@ -1524,11 +1524,18 @@ async function handleApi(request, env, url) {
       sendErr = await fwdSendEmailRaw(env, from, email, 'Meamil 转发邮箱验证', '您的邮箱验证码是 ' + code + '，10 分钟内有效。');
       codeSent = !sendErr;
     } else {
-      sendErr = env.SEND_EMAIL ? '未登记可用发件域名' : '未配置 send_email 发信绑定';
+      sendErr = env.SEND_EMAIL ? '未登记可用发件域名（请先在「域名管理」添加域名）' : '未配置 send_email 发信绑定';
     }
-    const msg = codeSent
-      ? '验证码已发送到 ' + email + '，请查收后填入验证码并点「确认」'
-      : '验证码直发失败（' + sendErr + '），Cloudflare 验证邮件已发送到该邮箱：请点邮件里的「Verify email address」链接后回到此处点「确认」，也可把邮件里的验证链接/令牌粘贴到验证码框里确认';
+    let msg;
+    if (codeSent) {
+      msg = '验证码已发送到 ' + email + '，请查收后填入验证码并点「确认」';
+    } else if (auth.token && auth.account && !cfAddr) {
+      msg = '验证码直发失败（' + sendErr + '）。已向 Cloudflare 登记目标地址，验证邮件已发送到该邮箱：请点邮件里的「Verify email address」链接后回到此处点「确认」，也可把邮件里的验证链接/令牌粘贴到验证码框里确认';
+    } else if (auth.token && auth.account) {
+      msg = '验证码直发失败（' + sendErr + '）。该邮箱在 Cloudflare 处于待验证状态：请点 Cloudflare 验证邮件里的链接，或把邮件里的验证链接/令牌粘贴到验证码框里点「确认」';
+    } else {
+      msg = '验证码直发失败（' + sendErr + '）。也未配置 Cloudflare API Token（「域名管理 → CF设置」），无法走 Cloudflare 验证：请先配置 CF Token（需 Email Routing Addresses 权限）并重试';
+    }
     return json({ ok: true, needCode: true, codeSent, message: msg });
   }
 

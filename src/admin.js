@@ -164,7 +164,14 @@ async function api(path, opts){
     credentials: 'same-origin'
   });
   if (res.status === 401) { showLogin(); throw new Error('未登录'); }
-  var j = await res.json();
+  var j;
+  try {
+    j = await res.json();
+  } catch (e) {
+    // 非 JSON 响应（如服务端 500 错误页）：把异常显式弹出来，不许静默失败
+    toast('接口异常（HTTP ' + res.status + '），请查看后台日志');
+    throw new Error('HTTP ' + res.status);
+  }
   if (j && j.error) { toast(j.error); throw new Error(j.error); }
   return j;
 }
@@ -1563,6 +1570,7 @@ async function fwVerifyStart(){
     }
     toast(r.verified ? '邮箱已验证' : '验证已发送，查收后填入验证码点「确认」');
   } catch (e) {
+    $('fw-verify-state').innerHTML = '<span style="color:#cf1322">✕ 验证请求失败：' + esc((e && e.message) || '网络错误') + '</span>';
   } finally {
     $('fw-verify-btn').disabled = false;
   }
@@ -1581,6 +1589,7 @@ async function fwVerifyConfirm(){
     toast('验证成功');
   } catch (e) {
     S.fwVerify = { email: email, verified: false };
+    $('fw-verify-state').innerHTML = '<span style="color:#cf1322">✕ 验证失败：' + esc((e && e.message) || '网络错误') + '</span>';
   } finally {
     $('fw-confirm-btn').disabled = false;
   }
@@ -1640,6 +1649,7 @@ async function saveFw(){
     closeMask('mask-fw');
     loadForwards();
   } catch (e) {
+    toast('保存失败：' + ((e && e.message) || '网络错误'));
   } finally {
     $('fw-modal-save').disabled = false;
   }
@@ -1826,6 +1836,7 @@ async function doImportForwards(){
     toast('导入完成：成功 ' + r.added + ' 条');
     loadForwards();
   } catch (e) {
+    toast('导入失败：' + ((e && e.message) || '网络错误'));
   } finally {
     $('fwimp-run').disabled = false;
   }
@@ -1960,6 +1971,7 @@ async function saveFwBot(){
     fwbResetForm();
     await loadFwBots(collectFwBotIds());
   } catch (e) {
+    toast('保存 Bot 失败：' + ((e && e.message) || '网络错误'));
   } finally {
     $('fwb-save').disabled = false;
   }

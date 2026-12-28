@@ -34,6 +34,18 @@ function eq(actual, expect, name) {
   ok(same, name);
 }
 
+/* D1 严格语义：绑定参数个数必须与占位符完全一致（node:sqlite 对缺参宽容、D1 直接报错，
+   曾因此漏测出「占位符多写一个 → 线上 500」的 bug，故在桩里强制校验两向都匹配） */
+function phCount(sql) {
+  return String(sql).replace(/'[^']*'/g, '').split('?').length - 1;
+}
+function checkBind(sql, args) {
+  const want = phCount(sql);
+  if (want !== args.length) {
+    throw new Error('D1 绑定参数数量不匹配：占位符 ' + want + ' 个，实绑 ' + args.length + ' 个 → ' + sql);
+  }
+}
+
 function makeD1(db) {
   function wrap(sql, args) {
     return {
@@ -41,13 +53,16 @@ function makeD1(db) {
         return wrap(sql, more);
       },
       async first() {
+        checkBind(sql, args);
         const r = db.prepare(sql).get(...args);
         return r === undefined ? null : r;
       },
       async all() {
+        checkBind(sql, args);
         return { results: db.prepare(sql).all(...args), success: true };
       },
       async run() {
+        checkBind(sql, args);
         db.prepare(sql).run(...args);
         return { success: true };
       },
