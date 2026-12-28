@@ -537,6 +537,36 @@ async function main() {
   ok(/new mod\.EmailMessage\(from,\s*to,\s*raw\)/.test(workerSrc), 'EmailMessage 用 (from, to, raw) 三个位置参数构造');
   ok(!/new mod\.EmailMessage\(\s*\{/.test(workerSrc), 'EmailMessage 不再传单个对象参数');
 
+  /* ================= 9. 回归：存量库缺列不得中断转发循环 ================= */
+  // CREATE TABLE IF NOT EXISTS 不会给已存在的表加列：老库的 forwards 表里没有 last_error，
+  // 写 last_error / fwd_count 的 UPDATE 会抛错；曾经一抛就把整个 for 循环打断，
+  // 结果一封来信只有一条配置生效（表现为“邮箱能转、TG 不能转”或反过来）。
+  const worker2 = await freshWorker();
+  const { sqlite: sq2, env: env2, sent: sent2 } = mkEnv();
+  // 先手工建一张「旧版结构」的 forwards 表（无 last_error 列），模拟存量库
+  sq2.prepare(
+    "CREATE TABLE forwards (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, target TEXT NOT NULL, tg_type TEXT DEFAULT '', bot_ids TEXT DEFAULT '[]', name TEXT NOT NULL, sender TEXT DEFAULT '', recipient TEXT DEFAULT '', subject TEXT DEFAULT '', body TEXT DEFAULT '', match_type TEXT DEFAULT 'contains', block_list TEXT DEFAULT '[]', show_chars INTEGER DEFAULT 500, valid_days INTEGER DEFAULT 0, expires_at TEXT, status INTEGER DEFAULT 1, fwd_count INTEGER DEFAULT 0, created_at TEXT)"
+  ).run();
+  await call(worker2, env2, '/api/me'); // 触发建表（forwards 已存在，CREATE IF NOT EXISTS 不会补列）
+  sq2.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('captcha','0')").run();
+  sq2.prepare("INSERT INTO domains (domain, status, created_at, active, route_status) VALUES ('example.com', 1, '2026-01-01T00:00:00.000Z', 1, 1)").run();
+  sq2.prepare("INSERT INTO fwd_verify (email, verified_at) VALUES ('a@example.net','2026-01-01T00:00:00.000Z'),('b@example.net','2026-01-01T00:00:00.000Z')").run();
+  // 两条配置都四项全空（= 转发所有邮件），任意来信都命中
+  sq2
+    .prepare("INSERT INTO forwards (kind,target,name,status,created_at) VALUES ('email','a@example.net','存量一',1,'2026-01-01T00:00:00.000Z'),('email','b@example.net','存量二',1,'2026-01-01T00:00:00.000Z')")
+    .run();
+
+  sent2.length = 0;
+  const waitList6 = [];
+  await worker2.email(
+    { to: 'inbox@example.com', from: 'nobody@x.com', raw: rawMime('存量库回归', '正文') },
+    env2,
+    { waitUntil: (p) => waitList6.push(Promise.resolve(p).catch(() => {})) }
+  );
+  await Promise.all(waitList6);
+  eq(sent2.length, 2, '存量库缺列时两条转发都要执行（单条写库失败不得中断循环）');
+  eq(sq2.prepare('SELECT COUNT(*) AS c FROM forwards WHERE fwd_count = 1').get().c, 2, '存量库自动补齐 last_error 列后 fwd_count 正常累计');
+
   /* ---------------- 汇总 ---------------- */
   if (failures.length) {
     console.error('失败 ' + failures.length + ' 项：');

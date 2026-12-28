@@ -328,6 +328,27 @@ async function initDB(db) {
     ]);
     await logActivity(db, 'system', '系统初始化完成，默认账号 admin / 123456');
   }
+  // 存量库补列（幂等）：新建库这里什么都不会做
+  await ensureColumn(db, 'forwards', 'last_error', "TEXT DEFAULT ''");
+}
+
+/* 补齐缺失列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加列，存量库缺列会让后续
+   UPDATE 直接抛错（曾经一拡就中断转发循环、只剩第一条配置生效）。只加列不搬数据；
+   列名幂等，已存在则跳过。 */
+async function ensureColumn(db, table, name, ddl) {
+  let have = false;
+  try {
+    const rows = (await db.prepare('PRAGMA table_info(' + table + ')').all()).results || [];
+    have = rows.some((r) => r.name === name);
+  } catch (e) {
+    have = false;
+  }
+  if (have) return;
+  try {
+    await db.prepare('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + ddl).run();
+  } catch (e) {
+    // 列已存在（duplicate column name）或表结构异常：不阻断启动，后续查询会暴露真实问题
+  }
 }
 
 /* ---------------- 邮件保留期：自动清理旧邮件，防止撑爆 D1 ---------------- */
@@ -3031,6 +3052,7 @@ async function fwdSendTg(db, row, text) {
   try { botIds = JSON.parse(row.bot_ids || '[]'); } catch (e) {}
   const errors = [];
   let ok = false;
+  if (!botIds.length) return { ok: false, error: '未选择任何 TGBot（请在「编辑」里勾选 Bot）' };
   for (const id of botIds) {
     const bot = await db.prepare('SELECT * FROM tg_bots WHERE id = ?').bind(id).first();
     if (!bot) { errors.push('Bot #' + id + ' 不存在'); continue; }
@@ -3055,40 +3077,48 @@ function fwdBuildLine(row, mail, tz) {
 }
 
 /* 收信后转发主流程：逐条配置匹配 → 格式化 → 发送（邮件/TG）→ 成功计数 +1。
-   过期/未启动的配置直接跳过；单条失败不影响其它配置；成功/失败原因写回 last_error，
-   列表里直接可见（不翻活动日志也能查到“为什么没反应”）。 */
+   过期/未启动的配置直接跳过；**每条独立 try/catch，单条出错不影响其它配置**
+   （曾经一次 UPDATE 抛错就中断整段循环，导致一封来信只有一条转发生效）；
+   成功/失败原因写回 last_error，列表里直接可见。 */
 async function processForwards(env, mail) {
   const db = env.db;
-  const rows = (await db.prepare('SELECT * FROM forwards WHERE status = 1').all()).results || [];
+  const rows = (await db.prepare('SELECT * FROM forwards WHERE status = 1 ORDER BY id ASC').all()).results || [];
   if (!rows.length) return;
   const tz = await getSetting(db, 'mailTime', 'original');
   const now = Date.now();
   const subj = mail.subject || '(无主题)';
   for (const row of rows) {
-    if (row.expires_at && Date.parse(row.expires_at) <= now) continue;
-    if (!ruleMatchMail(row, mail)) continue;
-    const line = fwdBuildLine(row, mail, tz);
-    let ok = false;
-    let err = '';
-    if (row.kind === 'email') {
-      const from = await fwdPickFrom(db);
-      if (!env.SEND_EMAIL) err = '未配置 send_email 发信绑定（wrangler.toml）';
-      else if (!from) err = '未登记可用发件域名（请先在「域名管理」添加域名）';
-      else err = await fwdSendEmailRaw(env, from, row.target, subj, line);
-      ok = !err;
-    } else {
-      // TG：主题 + 日期时间 | 纯文本正文（主题+正文都转发）
-      const r = await fwdSendTg(db, row, subj + '\n' + line);
-      ok = r.ok;
-      err = r.error;
-    }
-    if (ok) {
-      await db.prepare('UPDATE forwards SET fwd_count = fwd_count + 1, last_error = \'\' WHERE id = ?').bind(row.id).run();
-      await logActivity(db, 'forward', '转发成功 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '（' + subj + '）');
-    } else {
-      const reason = String(err || '未知原因').slice(0, 200);
-      await db.prepare('UPDATE forwards SET last_error = ? WHERE id = ?').bind(reason, row.id).run();
-      await logActivity(db, 'forward', '转发失败 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + reason.slice(0, 120));
+    try {
+      if (row.expires_at && Date.parse(row.expires_at) <= now) continue;
+      if (!ruleMatchMail(row, mail)) continue;
+      const line = fwdBuildLine(row, mail, tz);
+      let ok = false;
+      let err = '';
+      if (row.kind === 'email') {
+        const from = await fwdPickFrom(db);
+        if (!env.SEND_EMAIL) err = '未配置 send_email 发信绑定（wrangler.toml）';
+        else if (!from) err = '未登记可用发件域名（请先在「域名管理」添加域名）';
+        else err = await fwdSendEmailRaw(env, from, row.target, subj, line);
+        ok = !err;
+      } else {
+        // TG：主题 + 日期时间 | 纯文本正文（主题+正文都转发）
+        const r = await fwdSendTg(db, row, subj + '\n' + line);
+        ok = r.ok;
+        err = r.error;
+      }
+      if (ok) {
+        await db.prepare('UPDATE forwards SET fwd_count = fwd_count + 1, last_error = \'\' WHERE id = ?').bind(row.id).run();
+        await logActivity(db, 'forward', '转发成功 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '（' + subj + '）');
+      } else {
+        const reason = String(err || '未知原因').slice(0, 200);
+        await db.prepare('UPDATE forwards SET last_error = ? WHERE id = ?').bind(reason, row.id).run();
+        await logActivity(db, 'forward', '转发失败 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + reason.slice(0, 120));
+      }
+    } catch (e) {
+      // 记账/发信链路异常也只影响本条：写日志后继续处理下一条
+      try {
+        await logActivity(db, 'forward', '转发异常 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + String((e && e.message) || e).slice(0, 120));
+      } catch (e2) {}
     }
   }
 }
