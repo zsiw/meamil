@@ -1474,7 +1474,6 @@ function fwFillForm(it){
   var kind = it && it.kind === 'tg' ? 'tg' : 'email';
   fwSetKind(kind);
   $('fw-email').value = kind === 'email' && it ? it.target : '';
-  $('fw-code').value = '';
   $('fw-tg-id').value = kind === 'tg' && it ? it.target : '';
   var tt = document.querySelectorAll('input[name="fw-tgtype"]');
   var wantTg = it && it.tg_type ? it.tg_type : 'user';
@@ -1554,7 +1553,8 @@ async function openFwCopy(id){
   toast('已自动填充原配置，修改后再保存');
 }
 
-/* ---- 邮箱验证（验证按钮 / 确认按钮） ---- */
+/* ---- 邮箱验证（「验证」按钮 = 触发验证邮件 + 复查 Cloudflare 状态二合一；
+   原「验证码输入框 + 确认按钮」已移除：验证链接必须在浏览器里点，粘贴无意义） ---- */
 async function fwVerifyStart(){
   var email = $('fw-email').value.trim().toLowerCase();
   if (!email) { toast('请先输入邮箱地址'); return; }
@@ -1568,30 +1568,11 @@ async function fwVerifyStart(){
       S.fwVerify = { email: email, verified: false };
       $('fw-verify-state').innerHTML = '<span style="color:#d46b08">⚠ ' + esc(r.message || '验证已发送') + '</span>';
     }
-    toast(r.verified ? '邮箱已验证' : '验证已发送，查收后填入验证码点「确认」');
+    toast(r.verified ? '邮箱已验证' : '验证邮件已发，点完邮件里的链接后回来再点「验证」');
   } catch (e) {
     $('fw-verify-state').innerHTML = '<span style="color:#cf1322">✕ 验证请求失败：' + esc((e && e.message) || '网络错误') + '</span>';
   } finally {
     $('fw-verify-btn').disabled = false;
-  }
-}
-
-async function fwVerifyConfirm(){
-  var email = $('fw-email').value.trim().toLowerCase();
-  var code = $('fw-code').value.trim();
-  if (!email) { toast('请先输入邮箱地址'); return; }
-  // 允许留空：已点过 Cloudflare 验证链接时直接点「确认」即可（服务端回查 CF 状态）
-  $('fw-confirm-btn').disabled = true;
-  try {
-    var r = await api('/api/forwards/verify-confirm', { method: 'POST', body: { email: email, code: code } });
-    S.fwVerify = { email: email, verified: true };
-    $('fw-verify-state').innerHTML = '<span style="color:#0e9f6e">✅ ' + esc(r.message || '验证成功，可添加该邮箱') + '</span>';
-    toast('验证成功');
-  } catch (e) {
-    S.fwVerify = { email: email, verified: false };
-    $('fw-verify-state').innerHTML = '<span style="color:#cf1322">✕ 验证失败：' + esc((e && e.message) || '网络错误') + '</span>';
-  } finally {
-    $('fw-confirm-btn').disabled = false;
   }
 }
 
@@ -2013,8 +1994,6 @@ function bindForward(){
   }
   $('fw-email').addEventListener('input', fwRenderVerifyState);
   $('fw-verify-btn').addEventListener('click', fwVerifyStart);
-  $('fw-confirm-btn').addEventListener('click', fwVerifyConfirm);
-  $('fw-code').addEventListener('keydown', function(e){ if (e.key === 'Enter') fwVerifyConfirm(); });
   $('fw-block-add').addEventListener('click', function(){
     var wrap = $('fw-block-list');
     var tmp = document.createElement('div');

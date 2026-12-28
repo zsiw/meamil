@@ -83,14 +83,10 @@ CREATE TABLE IF NOT EXISTS tg_bots (
   created_at TEXT
 );
 
--- 邮箱验证状态（添加邮箱转发前必须验证成功）：
---   code_hash/code_expires 本站 6 位验证码（哈希 + 10 分钟有效期）；
---   verified_at 非空 = 已验证（验证码或 Cloudflare 目标地址验证通过）
+-- 邮箱验证状态（添加邮箱转发前必须验证成功；「验证」按钮复查 Cloudflare 目标地址状态）：
+--   verified_at 非空 = 已验证（Cloudflare 目标地址验证通过）
 CREATE TABLE IF NOT EXISTS fwd_verify (
   email           TEXT PRIMARY KEY,
-  code_hash       TEXT DEFAULT '',
-  code_expires    TEXT,
-  tries           INTEGER DEFAULT 0,
   verified_at     TEXT,
   cf_verified_at  TEXT
 );

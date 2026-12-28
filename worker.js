@@ -304,9 +304,9 @@ async function initDB(db) {
     db.prepare(
       'CREATE TABLE IF NOT EXISTS tg_bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, username TEXT DEFAULT \'\', token TEXT NOT NULL, status INTEGER DEFAULT 1, created_at TEXT)'
     ),
-    // 邮箱验证状态（验证码哈希 + 通过时间；验证成功后才允许添加邮箱转发）
+    // 邮箱验证状态（「验证」按钮复查 Cloudflare 目标地址，验证成功后才允许添加邮箱转发）
     db.prepare(
-      'CREATE TABLE IF NOT EXISTS fwd_verify (email TEXT PRIMARY KEY, code_hash TEXT DEFAULT \'\', code_expires TEXT, tries INTEGER DEFAULT 0, verified_at TEXT, cf_verified_at TEXT)'
+      'CREATE TABLE IF NOT EXISTS fwd_verify (email TEXT PRIMARY KEY, verified_at TEXT, cf_verified_at TEXT)'
     ),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_forwards_kind ON forwards (kind)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_mailbox_rules_rule ON mailbox_rules (rule_id)'),
@@ -1495,126 +1495,37 @@ async function handleApi(request, env, url) {
     const body = await readBody(request);
     const email = String(body.email || '').toLowerCase().trim();
     if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return json({ error: '邮箱地址格式不正确' }, 400);
-    // ① Cloudflare 目标地址已验证 → 直接通过
+    // 「验证」按钮 = 触发验证邮件 + 复查 Cloudflare 目标地址状态（二合一，可反复点）
     const auth = await fwdCfAuth(db);
-    let cfAddr = null;
-    let cfErr = '';
-    if (auth.token && auth.account) {
-      const found = await fwdCfFindAddress(auth.token, auth.account, email);
-      cfAddr = found.addr || null;
-      cfErr = found.error || '';
-      if (cfAddr && cfAddr.verified) {
-        await fwdMarkVerified(db, email, 'cf');
-        await logActivity(db, 'forward', '邮箱验证通过（Cloudflare 已验证）：' + email);
-        return json({ ok: true, verified: true, message: 'Cloudflare 已验证，可直接添加' });
-      }
+    if (!auth.token || !auth.account) {
+      return json({
+        ok: true,
+        verified: false,
+        message: '未配置 Cloudflare API Token（「域名管理 → CF设置」，需 Email Routing Addresses 权限），无法验证：请先配置 CF Token 后重试',
+      });
     }
-    // ② 未验证：登记目标地址（Cloudflare 发验证邮件）+ 本站生成 6 位验证码尽力直发
-    if (auth.token && auth.account && !cfAddr) {
+    const found = await fwdCfFindAddress(auth.token, auth.account, email);
+    const cfAddr = found.addr || null;
+    if (found.error) return json({ ok: true, verified: false, message: '回查 Cloudflare 失败：' + fwdCfErrHint(found.error) });
+    if (cfAddr && cfAddr.verified) {
+      await fwdMarkVerified(db, email);
+      await logActivity(db, 'forward', '邮箱验证通过（Cloudflare 已验证）：' + email);
+      return json({ ok: true, verified: true, message: 'Cloudflare 已验证，可直接添加' });
+    }
+    // 未验证：登记目标地址（Cloudflare 发验证邮件），用户点完链接回来再点「验证」复查
+    if (!cfAddr) {
       await cfFetch(auth.token, '/accounts/' + auth.account + '/email/routing/addresses', { method: 'POST', body: { email } });
+      return json({
+        ok: true,
+        verified: false,
+        message: 'Cloudflare 验证邮件已发送到 ' + email + '：请在邮箱里点「Verify email address」链接完成验证后，回来再点一次「验证」检查',
+      });
     }
-    const code = randDigits(6);
-    await db
-      .prepare(
-        'INSERT INTO fwd_verify (email, code_hash, code_expires, tries, verified_at) VALUES (?,?,?,0,NULL) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, code_expires = excluded.code_expires, tries = 0'
-      )
-      .bind(email, await sha256Hex(code), new Date(Date.now() + FWD_VERIFY_TTL_MS).toISOString())
-      .run();
-    let codeSent = false;
-    let sendErr = '';
-    const from = await fwdPickFrom(db);
-    if (env.SEND_EMAIL && from) {
-      sendErr = await fwdSendEmailRaw(env, from, email, 'Meamil 转发邮箱验证', '您的邮箱验证码是 ' + code + '，10 分钟内有效。');
-      codeSent = !sendErr;
-    } else {
-      sendErr = env.SEND_EMAIL ? '未登记可用发件域名（请先在「域名管理」添加域名）' : '未配置 send_email 发信绑定';
-    }
-    let msg;
-    if (codeSent) {
-      msg = '验证码已发送到 ' + email + '，请查收后填入验证码并点「确认」';
-    } else if (cfErr) {
-      msg = '验证码直发失败（' + sendErr + '）；回查 Cloudflare 也失败：' + fwdCfErrHint(cfErr);
-    } else if (auth.token && auth.account && !cfAddr) {
-      msg = '验证码直发失败（' + sendErr + '）。已向 Cloudflare 登记目标地址，验证邮件已发送到该邮箱：请在邮箱里点「Verify email address」链接（或把链接粘到浏览器打开）完成验证后回到此处点「确认」';
-    } else if (auth.token && auth.account) {
-      msg = '验证码直发失败（' + sendErr + '）。该邮箱在 Cloudflare 处于待验证状态：请在邮箱里点 Cloudflare 验证邮件里的链接（或把链接粘到浏览器打开）完成验证后回来点「确认」';
-    } else {
-      msg = '验证码直发失败（' + sendErr + '）。也未配置 Cloudflare API Token（「域名管理 → CF设置」），无法走 Cloudflare 验证：请先配置 CF Token（需 Email Routing Addresses 权限）并重试';
-    }
-    return json({ ok: true, needCode: true, codeSent, message: msg });
-  }
-
-  if (path === '/api/forwards/verify-confirm' && method === 'POST') {
-    const body = await readBody(request);
-    const email = String(body.email || '').toLowerCase().trim();
-    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return json({ error: '邮箱地址格式不正确' }, 400);
-    const input = String(body.code || '').trim();
-    const row = await db.prepare('SELECT * FROM fwd_verify WHERE email = ?').bind(email).first();
-    // 已验证过的邮箱重复点「确认」→ 幂等直接通过
-    if (row && row.verified_at) {
-      return json({ ok: true, verified: true, message: '该邮箱已验证，可直接添加' });
-    }
-    // ① 本站 6 位验证码（证明对该邮箱的控制权）
-    let codeOk = false;
-    if (row && /^\d{6}$/.test(input) && row.code_hash && row.code_expires) {
-      const tries = row.tries || 0;
-      await db.prepare('UPDATE fwd_verify SET tries = tries + 1 WHERE email = ?').bind(email).run();
-      const notExpired = Date.parse(row.code_expires) > Date.now();
-      if (notExpired && tries < 5 && (await sha256Hex(input)) === row.code_hash) {
-        codeOk = true;
-      } else {
-        return json({ error: '验证码错误或已过期（第 ' + (tries + 1) + ' 次尝试）' }, 400);
-      }
-    }
-    // ② 粘贴的 Cloudflare 验证链接：dash 有反爬挑战，服务端代请求大概率被 403 拦（尽力而为，不指望）
-    const cfTok = (function (s) {
-      const m = String(s || '').match(/token=([A-Za-z0-9_-]{8,})/);
-      if (m) return m[1];
-      const t = String(s || '').trim();
-      return /^[A-Za-z0-9_-]{20,}$/.test(t) ? t : '';
-    })(input);
-    if (cfTok && !codeOk) {
-      try {
-        await fetch('https://dash.cloudflare.com/email_fwdr/verify?token=' + encodeURIComponent(cfTok), { redirect: 'follow' });
-      } catch (e) {}
-    }
-    // ③ 回查 Cloudflare 目标地址状态（用户在浏览器里点过验证链接后，这里就能查到）
-    const auth2 = await fwdCfAuth(db);
-    let cfVerified = false;
-    let cfErr = '';
-    if (auth2.token && auth2.account) {
-      const found = await fwdCfFindAddress(auth2.token, auth2.account, email);
-      cfErr = found.error || '';
-      cfVerified = !!(found.addr && found.addr.verified);
-    }
-    if (cfVerified) {
-      await fwdMarkVerified(db, email, 'cf');
-      await logActivity(db, 'forward', '邮箱验证通过（Cloudflare）：' + email);
-      return json({ ok: true, verified: true, message: '验证成功（Cloudflare 已验证），可添加该邮箱' });
-    }
-    if (codeOk) {
-      // 验证码已证明邮箱控制权 → 放行；Cloudflare 未验证只提醒（免费版转发需 CF 已验证目标）
-      await fwdMarkVerified(db, email, 'code');
-      await logActivity(db, 'forward', '邮箱验证通过（验证码）：' + email);
-      const warn = !auth2.token
-        ? '（提示：未配置 CF API Token，免费版计划下邮件转发可能投递失败）'
-        : cfErr
-          ? '（提示：' + fwdCfErrHint(cfErr) + '）'
-          : '（提示：Cloudflare 目标地址尚未验证，免费版计划下邮件转发可能投递失败，建议在邮箱里点一下 Cloudflare 验证链接）';
-      return json({ ok: true, verified: true, message: '验证码验证成功，可添加该邮箱' + warn });
-    }
-    // ④ 都没通过：按原因给出可操作提示（不再让“粘贴链接”背锅）
-    let err;
-    if (cfTok) {
-      err = '尚未验证成功：验证链接必须在浏览器里打开（服务端代为打开会被 Cloudflare 拦截）。请把链接粘到浏览器地址栏回车、看到验证成功后，再回来点「确认」';
-    } else if (cfErr) {
-      err = '回查 Cloudflare 失败：' + fwdCfErrHint(cfErr);
-    } else if (!auth2.token) {
-      err = '未配置 Cloudflare API Token，无法回查验证状态：请填入 6 位验证码验证（点「验证」后查收邮件）';
-    } else {
-      err = '验证失败：验证码错误或已过期；若走 Cloudflare 验证，请在邮箱里点验证链接（或把链接粘到浏览器打开）后重试';
-    }
-    return json({ error: err }, 400);
+    return json({
+      ok: true,
+      verified: false,
+      message: '该邮箱在 Cloudflare 仍待验证：请点验证邮件里的链接完成验证后，回来再点一次「验证」检查（没收到邮件可稍后再点本按钮重发）',
+    });
   }
 
   if (path === '/api/forwards' && method === 'POST') {
@@ -2801,15 +2712,13 @@ async function renderQueryPage(db, code) {
  *   tg_bots     「TGBot 设置」的多个 Bot（名称/用户名/Token，Token 对后台只回传掩码）
  *   fwd_verify  邮箱验证状态（验证码哈希 + 通过时间；验证成功后才允许添加邮箱转发）
  *
- * 邮箱验证（添加邮箱第一步）：
+ * 邮箱验证（添加邮箱第一步，「验证」按钮 = 触发验证邮件 + 复查状态二合一）：
  *   点「验证」→ 若 Cloudflare「Email Routing → 目标地址」已验证则直接通过；
- *   否则登记目标地址（Cloudflare 发验证邮件）+ 本站生成 6 位验证码尽力直发；
- *   点「确认」→ 本站验证码 或 粘贴 Cloudflare 验证邮件里的链接/令牌 或 已点过验证链接，
- *   回查 Cloudflare 验证状态，通过才允许添加（免费版发信也要求目标地址已验证）。
+ *   否则登记目标地址（Cloudflare 发验证邮件），用户在邮箱里点「Verify email address」
+ *   完成验证后回来再点一次「验证」复查，通过才允许添加（免费版发信也要求目标地址已验证）。
  */
 
 const FWD_TG_TYPES = { user: '个人账号', group: '群组', channel: '频道' };
-const FWD_VERIFY_TTL_MS = 10 * 60 * 1000; // 验证码有效期 10 分钟
 
 /* TG 标识归一化：数字 chat id（可带负号）原样；用户名（可带 @）统一为 @用户名 */
 function normalizeTgTarget(v) {
@@ -2990,14 +2899,13 @@ function fwdCfErrHint(err) {
   return m || 'Cloudflare 接口查询失败';
 }
 
-async function fwdMarkVerified(db, email, source) {
+async function fwdMarkVerified(db, email) {
   const now = nowISO();
   await db
     .prepare(
-      "INSERT INTO fwd_verify (email, code_hash, code_expires, tries, verified_at, cf_verified_at) VALUES (?, '', '', 0, ?, ?) " +
-        'ON CONFLICT(email) DO UPDATE SET verified_at = excluded.verified_at, cf_verified_at = COALESCE(excluded.cf_verified_at, fwd_verify.cf_verified_at)'
+      'INSERT INTO fwd_verify (email, verified_at, cf_verified_at) VALUES (?,?,?) ON CONFLICT(email) DO UPDATE SET verified_at = excluded.verified_at, cf_verified_at = excluded.cf_verified_at'
     )
-    .bind(email, now, source === 'cf' ? now : null)
+    .bind(email, now, now)
     .run();
 }
 
@@ -3016,7 +2924,7 @@ async function fwdVerifiedSet(db, emails) {
         const e = String(it.email || '').toLowerCase();
         if (it.verified && missing.indexOf(e) >= 0 && !set.has(e)) {
           set.add(e);
-          await fwdMarkVerified(db, e, 'cf');
+          await fwdMarkVerified(db, e);
         }
       }
     }

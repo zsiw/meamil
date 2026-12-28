@@ -310,36 +310,17 @@ async function main() {
   r = await call(worker, env, '/api/forwards?q=' + encodeURIComponent('备用Bot'), { headers: H(cookie) });
   ok(r.body.items.length >= 3, '按 TGBot 名称搜索命中');
 
-  /* ================= 3. 邮箱验证 + 邮箱转发配置 ================= */
+  /* ================= 3. 邮箱验证 + 邮箱转发配置（「验证」= 触发验证邮件 + 复查状态二合一） ================= */
   // ① Cloudflare 已验证 → 直接通过
   NET.cfAddr.set('ready@example.net', { verified: '2026-01-01T00:00:00Z' });
   r = await call(worker, env, '/api/forwards/verify', { method: 'POST', body: { email: 'ready@example.net' }, headers: H(cookie) });
   eq(r.body.verified, true, 'Cloudflare 已验证 → 直接通过');
 
-  // ② 未验证 → 发验证码（send_email 桩捕获）
-  sent.length = 0;
+  // ② 未验证 → 触发 Cloudflare 验证邮件（登记目标地址），提示点完链接回来复查
   r = await call(worker, env, '/api/forwards/verify', { method: 'POST', body: { email: 'code@example.net' }, headers: H(cookie) });
-  eq(r.body.needCode, true, '未验证 → 需要验证码');
-  eq(r.body.codeSent, true, '验证码已直发（send_email）');
-  ok(sent.length === 1 && sent[0].to === 'code@example.net', '验证码邮件发到目标邮箱');
-  const codeMail = decodeRaw(sent[0].raw);
-  const code = (codeMail.match(/验证码是 (\d{6})/) || [])[1];
-  ok(/^\d{6}$/.test(code || ''), '验证码为 6 位数字：' + code);
-
-  const wrong = code === '000000' ? '000001' : '000000';
-  r = await call(worker, env, '/api/forwards/verify-confirm', {
-    method: 'POST',
-    body: { email: 'code@example.net', code: wrong },
-    headers: H(cookie),
-  });
-  eq(r.status, 400, '错误验证码 → 400');
-
-  r = await call(worker, env, '/api/forwards/verify-confirm', {
-    method: 'POST',
-    body: { email: 'code@example.net', code },
-    headers: H(cookie),
-  });
-  eq(r.body.verified, true, '正确验证码 → 验证通过');
+  eq(r.body.verified, false, '未验证 → verified=false');
+  ok(String(r.body.message).indexOf('再点一次') > 0, '提示点完邮件链接后再点「验证」复查');
+  ok(NET.cfAddr.has('code@example.net'), '已向 Cloudflare 登记目标地址（触发验证邮件）');
 
   // 未验证的邮箱不允许添加
   r = await call(worker, env, '/api/forwards', {
@@ -348,6 +329,11 @@ async function main() {
     headers: H(cookie),
   });
   eq(r.status, 400, '未验证邮箱不允许添加');
+
+  // ③ 用户点完 Cloudflare 验证链接 → 回来再点「验证」→ 复查通过
+  NET.cfAddr.set('code@example.net', { verified: '2026-01-01T00:00:00Z' });
+  r = await call(worker, env, '/api/forwards/verify', { method: 'POST', body: { email: 'code@example.net' }, headers: H(cookie) });
+  eq(r.body.verified, true, '点完验证链接后复查 → 通过');
 
   // 验证通过后可添加
   const emailFwd = {
@@ -364,36 +350,6 @@ async function main() {
   eq(r.status, 200, '已验证邮箱可添加');
   r = await call(worker, env, '/api/forwards?q=' + encodeURIComponent('code@example.net'), { headers: H(cookie) });
   eq(r.body.items[0].match_type, 'equal', '全部匹配 → equal');
-
-  // ③ Cloudflare 验证链接/令牌回查
-  r = await call(worker, env, '/api/forwards/verify', { method: 'POST', body: { email: 'link@example.net' }, headers: H(cookie) });
-  eq(r.body.needCode, true, 'link@example.net 未验证 → 发验证');
-  const dashBefore = NET.dashVerifyCalls;
-  NET.cfAddr.set('link@example.net', { verified: '2026-01-01T00:00:00Z' }); // 模拟用户点了 Cloudflare 邮件里的链接
-  r = await call(worker, env, '/api/forwards/verify-confirm', {
-    method: 'POST',
-    body: { email: 'link@example.net', code: 'https://dash.cloudflare.com/email_fwdr/verify?token=abcdef123456789' },
-    headers: H(cookie),
-  });
-  eq(r.body.verified, true, '粘贴验证链接 + Cloudflare 已验证 → 回查通过');
-  ok(NET.dashVerifyCalls > dashBefore, '尽力而为地请求了 Cloudflare 验证链接');
-
-  // 粘贴链接但 Cloudflare 尚未验证 → 400 且提示“必须在浏览器里打开”
-  r = await call(worker, env, '/api/forwards/verify-confirm', {
-    method: 'POST',
-    body: { email: 'code@example.net', code: 'https://dash.cloudflare.com/email_fwdr/verify?token=***' },
-    headers: H(cookie),
-  });
-  ok(r.status === 200, 'code@example.net 已验证过 → 确认直接通过（重复确认幂等）');
-
-  // 未点过验证链接、也无验证码 → 400 且提示「必须在浏览器里打开」
-  r = await call(worker, env, '/api/forwards/verify-confirm', {
-    method: 'POST',
-    body: { email: 'notyet@example.net', code: 'https://dash.cloudflare.com/email_fwdr/verify?token=***' },
-    headers: H(cookie),
-  });
-  eq(r.status, 400, '未验证且只粘贴链接 → 400');
-  ok(String(r.body.error).indexOf('浏览器') > 0, '提示必须在浏览器里打开验证链接');
 
   /* ================= 4. 状态筛选 / 运行状态开关 / 编辑 ================= */
   r = await call(worker, env, '/api/forwards?filter=email-on', { headers: H(cookie) });
