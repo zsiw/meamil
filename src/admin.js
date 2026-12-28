@@ -9,6 +9,9 @@ var S = {
   cfConfigured: false, cfMasked: '', cfAccount: '', cfWorker: 'meamil', cfType: 'user', cfToken: '',
   cfg: null, editingMbId: 0, viewMail: null, viewMode: 'body', mbrDomMode: 'round',
   ruSel: {}, ruIndex: {}, ruItems: [], ruQuery: '', ruPage: 1, ruSize: 20, editingRuId: 0, ruExportSep: 'tab', ruJump: 0, mbRuleOpts: [],
+  fwSel: {}, fwIndex: {}, fwItems: [], fwQuery: '', fwFilter: '', fwPage: 1, fwSize: 20,
+  editingFwId: 0, fwMode: 'add', fwBaseline: '', fwOriginalKind: '', fwOriginalTarget: '',
+  fwVerify: { email: '', verified: false }, fwBots: [],
   captchaEnabled: false, captchaToken: ''
 };
 
@@ -254,7 +257,7 @@ function hideBoot(){ var b = $('boot'); if (b) b.style.display = 'none'; }
 function showLogin(){ hideBoot(); $('login').style.display = 'flex'; $('app').classList.add('hidden'); applyRemember(); loadCaptcha(); }
 function showApp(){ hideBoot(); $('login').style.display = 'none'; $('app').classList.remove('hidden'); }
 
-var PAGES = ['dashboard', 'mailboxes', 'emails', 'rules', 'domains', 'settings'];
+var PAGES = ['dashboard', 'mailboxes', 'emails', 'rules', 'forward', 'domains', 'settings'];
 function initialPage(){
   var h = (location.hash || '').replace(/^#/, '');
   return PAGES.indexOf(h) >= 0 ? h : 'dashboard';
@@ -315,6 +318,7 @@ function switchPage(page){
   if (page === 'mailboxes') loadMailboxes();
   if (page === 'emails') loadEmails();
   if (page === 'rules') loadRules();
+  if (page === 'forward') loadForwards();
   if (page === 'domains') loadDomains();
   if (page === 'settings') { loadSettings(); loadKeyRules(); }
   // 记住当前页：刷新/直链不再跳回仪表盘
@@ -1266,6 +1270,786 @@ async function saveMbRandom(){
   }
 }
 
+/* ================= 转发设置（邮箱 / Telegram 统一转发管理） =================
+ * 工具栏：添加转发 / 搜索（邮箱-TG、规则名称、TGBot 名称）/ 状态筛选（9 项）/
+ * 刷新 / 批量删除 / 导出 / 导入 / TGBot 设置；最右侧「共 X 个转发」。
+ * 列表：复选框 | 邮箱/TG | 规则名称 | 转发数量 | 运行状态 | 添加时间 | 剩余时间 | 有效状态 | 操作。
+ * 弹窗复用项目现有样式：添加邮箱（邮箱+验证+验证码+确认）/ 添加 TG（类型+标识+Bot 多选），
+ * 两种模式共用规则配置（规则名称/发件人/收件人/主题/正文/匹配方式/屏蔽清单组/截断/有效时长）。
+ * 编辑=回填原配置；复制=「复制新建」标题、未修改不允许创建、相同配置不允许重复创建。 */
+var fwLoadSeq = 0;
+var FW_TG_TYPE_LABEL = { user: '个人账号', group: '群组', channel: '频道' };
+
+function fwVal(v){ return (v == null || v === '') ? '-' : v; }
+
+async function loadForwards(){
+  var seq = ++fwLoadSeq;
+  try {
+    var d = await api('/api/forwards?q=' + encodeURIComponent(S.fwQuery) + '&filter=' + encodeURIComponent(S.fwFilter));
+    if (seq !== fwLoadSeq) return;
+    var items = d.items || [];
+    S.fwItems = items;
+    S.fwIndex = {};
+    for (var i = 0; i < items.length; i++) S.fwIndex[items[i].id] = items[i];
+    $('fw-total').textContent = items.length;
+    var size = S.fwSize || PAGE_SIZE;
+    var pages = Math.max(1, Math.ceil(items.length / size));
+    if (S.fwPage > pages) S.fwPage = pages;
+    renderForwards(items.slice((S.fwPage - 1) * size, S.fwPage * size));
+    renderPager($('fw-pagination'), S.fwPage, pages, items.length, size, function(p){ S.fwPage = p; loadForwards(); }, function(sz){ S.fwSize = sz; S.fwPage = 1; loadForwards(); });
+  } catch (e) {}
+}
+
+function fwValidTag(state){
+  if (state === 'permanent') return '<span class="tag tag-blue">永久</span>';
+  if (state === 'valid') return '<span class="tag tag-ok">有效</span>';
+  return '<span class="tag tag-off">已过期</span>';
+}
+
+function fwRemainText(it){
+  if (it.valid_state === 'permanent') return '永久';
+  if (it.valid_state === 'expired') return '已过期';
+  return it.remain_days + ' 天';
+}
+
+function renderForwards(items){
+  var html = '';
+  if (!items.length) html = '<tr><td colspan="9"><div class="empty">暂无转发</div></td></tr>';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var checked = S.fwSel[it.id] ? ' checked' : '';
+    var kindTag = it.kind === 'tg'
+      ? '<span class="tag tag-blue" style="margin-right:6px">TG</span>'
+      : '<span class="tag tag-ok" style="margin-right:6px">邮箱</span>';
+    var sub = '';
+    if (it.kind === 'tg') {
+      var names = (it.bots || []).map(function(b){ return b.name; }).join('、');
+      sub = '<div class="fw-sub">' + esc(FW_TG_TYPE_LABEL[it.tg_type] || '') + (names ? '　Bot：' + esc(names) : '') + '</div>';
+    }
+    html += '<tr>' +
+      '<td><input type="checkbox" class="checkbox fw-check" data-id="' + it.id + '"' + checked + '></td>' +
+      '<td><div class="fw-target">' + kindTag + '<span class="cp-text" data-cp="' + esc(it.target) + '" title="点击复制">' + esc(it.target) + '</span></div>' + sub + '</td>' +
+      '<td>' + esc(it.name) + '</td>' +
+      '<td class="col-c">' + it.fwd_count + '</td>' +
+      '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
+      '<td class="col-c">' + fwRemainText(it) + '</td>' +
+      '<td class="col-c">' + fwValidTag(it.valid_state) + '</td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act fw-edit" data-id="' + it.id + '">编辑</button><button class="act fw-copy" data-id="' + it.id + '" title="复制新建（自动填充原配置）">📋 复制</button><button class="act danger fw-del" data-id="' + it.id + '" title="删除该转发">删除</button></div></td>' +
+      '</tr>';
+  }
+  $('fw-tbody').innerHTML = html;
+
+  var checks = document.querySelectorAll('#fw-tbody .fw-check');
+  for (var c = 0; c < checks.length; c++) {
+    checks[c].addEventListener('change', function(){
+      var id = Number(this.getAttribute('data-id'));
+      if (this.checked) S.fwSel[id] = true; else delete S.fwSel[id];
+    });
+  }
+  var switches = document.querySelectorAll('#fw-tbody .switch');
+  for (var s = 0; s < switches.length; s++) {
+    switches[s].addEventListener('click', async function(){
+      if (this.classList.contains('busy')) return;
+      var el = this;
+      var id = Number(el.getAttribute('data-id'));
+      var st = el.getAttribute('data-status') === '1' ? 0 : 1;
+      // 乐观更新：先翻开关（体感即时），失败再回滚
+      el.setAttribute('data-status', String(st));
+      el.classList.toggle('on', st === 1);
+      el.classList.add('busy');
+      try {
+        await api('/api/forwards/' + id, { method: 'PUT', body: { status: st } });
+      } catch (e) {
+        el.setAttribute('data-status', st ? '0' : '1');
+        el.classList.toggle('on', st !== 1);
+      }
+      el.classList.remove('busy');
+      loadForwards();
+    });
+  }
+  var cpTxt = document.querySelectorAll('#fw-tbody .cp-text');
+  for (var ct = 0; ct < cpTxt.length; ct++) {
+    cpTxt[ct].addEventListener('click', function(){ copyText(this.getAttribute('data-cp')); });
+  }
+  var edits = document.querySelectorAll('#fw-tbody .fw-edit');
+  for (var e2 = 0; e2 < edits.length; e2++) {
+    edits[e2].addEventListener('click', function(){ openFwEdit(Number(this.getAttribute('data-id'))); });
+  }
+  var copies = document.querySelectorAll('#fw-tbody .fw-copy');
+  for (var p2 = 0; p2 < copies.length; p2++) {
+    copies[p2].addEventListener('click', function(){ openFwCopy(Number(this.getAttribute('data-id'))); });
+  }
+  var dels = document.querySelectorAll('#fw-tbody .fw-del');
+  for (var d2 = 0; d2 < dels.length; d2++) {
+    dels[d2].addEventListener('click', function(){ deleteForwards([Number(this.getAttribute('data-id'))]); });
+  }
+}
+
+/* ---- 弹窗：邮箱/TG 模式切换 + 屏蔽清单组（与规则管理同款组合行） ---- */
+function fwSetKind(kind){
+  $('fw-email-wrap').style.display = kind === 'email' ? '' : 'none';
+  $('fw-tg-wrap').style.display = kind === 'tg' ? '' : 'none';
+  var radios = document.querySelectorAll('input[name="fw-kind"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === kind);
+  fwRenderVerifyState();
+}
+
+function fwBlockRowHtml(){
+  return '<div class="ru-row fw-block-row">' +
+    '<span class="ru-lab">开始</span><input class="field fw-block-start" placeholder="开始文本">' +
+    '<span class="ru-lab">结尾</span><input class="field fw-block-end" placeholder="结束文本">' +
+    '<button class="act danger fw-block-del" type="button">删除</button></div>';
+}
+
+function renderFwBlockRows(list){
+  var wrap = $('fw-block-list');
+  if (!list || !list.length) list = [{ start: '', end: '' }];
+  var html = '';
+  for (var i = 0; i < list.length; i++) html += fwBlockRowHtml();
+  wrap.innerHTML = html;
+  var rows = wrap.querySelectorAll('.fw-block-row');
+  for (var j = 0; j < rows.length; j++) {
+    rows[j].querySelector('.fw-block-start').value = list[j].start || '';
+    rows[j].querySelector('.fw-block-end').value = list[j].end || '';
+    rows[j].querySelector('.fw-block-del').addEventListener('click', function(){
+      var row = this.parentNode;
+      row.parentNode.removeChild(row);
+      if (!$('fw-block-list').querySelector('.fw-block-row')) renderFwBlockRows(null);
+    });
+  }
+}
+
+function getFwBlockList(){
+  var rows = $('fw-block-list').querySelectorAll('.fw-block-row');
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var s = rows[i].querySelector('.fw-block-start').value.trim();
+    var e = rows[i].querySelector('.fw-block-end').value.trim();
+    if (s || e) out.push({ start: s, end: e });
+  }
+  return out;
+}
+
+function collectFwBotIds(){
+  var boxes = document.querySelectorAll('#fw-bots-list .fw-bot-opt');
+  var out = [];
+  for (var i = 0; i < boxes.length; i++) if (boxes[i].checked) out.push(Number(boxes[i].getAttribute('data-id')));
+  return out;
+}
+
+/* 表单快照：「复制新建」判未修改 + 「已存在相同配置」预检用 */
+function fwSnapshot(){
+  var kindEl = document.querySelector('input[name="fw-kind"]:checked');
+  var kind = kindEl ? kindEl.value : 'email';
+  var mt = document.querySelector('input[name="fw-match"]:checked');
+  var tt = document.querySelector('input[name="fw-tgtype"]:checked');
+  return JSON.stringify({
+    kind: kind,
+    email: $('fw-email').value.trim().toLowerCase(),
+    tgType: tt ? tt.value : 'user',
+    tgId: $('fw-tg-id').value.trim(),
+    bots: collectFwBotIds().join(','),
+    name: $('fw-name').value.trim(),
+    sender: $('fw-sender').value.trim(),
+    recipient: $('fw-recipient').value.trim(),
+    subject: $('fw-subject').value.trim(),
+    body: $('fw-body').value.trim(),
+    match: mt ? mt.value : 'equal',
+    block: JSON.stringify(getFwBlockList()),
+    chars: $('fw-show-chars').value.trim(),
+    days: $('fw-valid-days').value.trim(),
+    status: $('fw-status').checked ? 1 : 0
+  });
+}
+
+function fwFillForm(it){
+  var kind = it && it.kind === 'tg' ? 'tg' : 'email';
+  fwSetKind(kind);
+  $('fw-email').value = kind === 'email' && it ? it.target : '';
+  $('fw-code').value = '';
+  $('fw-tg-id').value = kind === 'tg' && it ? it.target : '';
+  var tt = document.querySelectorAll('input[name="fw-tgtype"]');
+  var wantTg = it && it.tg_type ? it.tg_type : 'user';
+  for (var i = 0; i < tt.length; i++) tt[i].checked = (tt[i].value === wantTg);
+  $('fw-name').value = it ? (it.name || '') : '';
+  $('fw-sender').value = it ? (it.sender || '') : '';
+  $('fw-recipient').value = it ? (it.recipient || '') : '';
+  $('fw-subject').value = it ? (it.subject || '') : '';
+  $('fw-body').value = it ? (it.body || '') : '';
+  var mr = document.querySelectorAll('input[name="fw-match"]');
+  var want = it && it.match_type === 'contains' ? 'contains' : 'equal';
+  for (var m = 0; m < mr.length; m++) mr[m].checked = (mr[m].value === want);
+  $('fw-show-chars').value = it && it.show_chars != null ? it.show_chars : 500;
+  $('fw-valid-days').value = it && it.valid_days ? String(it.valid_days) : '';
+  var blk = [];
+  if (it) { try { blk = JSON.parse(it.block_list || '[]'); } catch (e) { blk = []; } }
+  renderFwBlockRows(blk);
+  $('fw-status').checked = it ? !!it.status : true;
+}
+
+function fwRenderVerifyState(){
+  var el = $('fw-verify-state');
+  if (!el) return;
+  var kindEl = document.querySelector('input[name="fw-kind"]:checked');
+  if (kindEl && kindEl.value === 'tg') return;
+  var email = $('fw-email').value.trim().toLowerCase();
+  if (S.fwVerify.verified && S.fwVerify.email === email && email) {
+    el.innerHTML = '<span style="color:#0e9f6e">✅ 已验证：' + esc(email) + '（可直接添加）</span>';
+  } else {
+    el.textContent = '未验证：输入邮箱后点「验证」';
+  }
+}
+
+async function openFwAdd(){
+  S.editingFwId = 0;
+  S.fwMode = 'add';
+  S.fwBaseline = '';
+  S.fwOriginalKind = '';
+  S.fwOriginalTarget = '';
+  S.fwVerify = { email: '', verified: false };
+  $('fw-modal-title').textContent = '添加转发';
+  $('fw-kind-row').style.display = '';
+  fwFillForm(null);
+  openMask('mask-fw');
+  await loadFwBots([]);
+}
+
+async function openFwEdit(id){
+  var it = S.fwIndex[id];
+  if (!it) return;
+  S.editingFwId = id;
+  S.fwMode = 'edit';
+  S.fwOriginalKind = it.kind;
+  S.fwOriginalTarget = it.target;
+  S.fwVerify = { email: it.kind === 'email' ? it.target : '', verified: it.kind === 'email' };
+  $('fw-modal-title').textContent = '编辑转发';
+  $('fw-kind-row').style.display = 'none';
+  fwFillForm(it);
+  openMask('mask-fw');
+  await loadFwBots(it.kind === 'tg' ? it.bot_ids : []);
+}
+
+async function openFwCopy(id){
+  var it = S.fwIndex[id];
+  if (!it) return;
+  S.editingFwId = 0;
+  S.fwMode = 'copy';
+  S.fwOriginalKind = it.kind;
+  S.fwOriginalTarget = it.target;
+  S.fwVerify = { email: it.kind === 'email' ? it.target : '', verified: it.kind === 'email' };
+  $('fw-modal-title').textContent = '复制新建';
+  $('fw-kind-row').style.display = '';
+  fwFillForm(it);
+  openMask('mask-fw');
+  await loadFwBots(it.kind === 'tg' ? it.bot_ids : []);
+  S.fwBaseline = fwSnapshot(); // 未修改任何内容不允许创建
+  toast('已自动填充原配置，修改后再保存');
+}
+
+/* ---- 邮箱验证（验证按钮 / 确认按钮） ---- */
+async function fwVerifyStart(){
+  var email = $('fw-email').value.trim().toLowerCase();
+  if (!email) { toast('请先输入邮箱地址'); return; }
+  $('fw-verify-btn').disabled = true;
+  try {
+    var r = await api('/api/forwards/verify', { method: 'POST', body: { email: email } });
+    if (r.verified) {
+      S.fwVerify = { email: email, verified: true };
+      $('fw-verify-state').innerHTML = '<span style="color:#0e9f6e">✅ ' + esc(r.message || '已验证，可直接添加') + '</span>';
+    } else {
+      S.fwVerify = { email: email, verified: false };
+      $('fw-verify-state').innerHTML = '<span style="color:#d46b08">⚠ ' + esc(r.message || '验证已发送') + '</span>';
+    }
+    toast(r.verified ? '邮箱已验证' : '验证已发送，查收后填入验证码点「确认」');
+  } catch (e) {
+  } finally {
+    $('fw-verify-btn').disabled = false;
+  }
+}
+
+async function fwVerifyConfirm(){
+  var email = $('fw-email').value.trim().toLowerCase();
+  var code = $('fw-code').value.trim();
+  if (!email) { toast('请先输入邮箱地址'); return; }
+  if (!code) { toast('请输入验证码（或粘贴 Cloudflare 验证链接）'); return; }
+  $('fw-confirm-btn').disabled = true;
+  try {
+    var r = await api('/api/forwards/verify-confirm', { method: 'POST', body: { email: email, code: code } });
+    S.fwVerify = { email: email, verified: true };
+    $('fw-verify-state').innerHTML = '<span style="color:#0e9f6e">✅ ' + esc(r.message || '验证成功，可添加该邮箱') + '</span>';
+    toast('验证成功');
+  } catch (e) {
+    S.fwVerify = { email: email, verified: false };
+  } finally {
+    $('fw-confirm-btn').disabled = false;
+  }
+}
+
+/* ---- 保存（添加 / 编辑 / 复制新建） ---- */
+async function saveFw(){
+  var kindEl = document.querySelector('input[name="fw-kind"]:checked');
+  var kind = kindEl ? kindEl.value : 'email';
+  if (S.fwMode === 'copy' && fwSnapshot() === S.fwBaseline) { toast('未修改任何内容，不允许创建'); return; }
+  var payload = {};
+  if (kind === 'email') {
+    var email = $('fw-email').value.trim().toLowerCase();
+    if (!email) { toast('请输入要转发到的邮箱地址'); return; }
+    // 目标未变（编辑/复制同一邮箱）沿用已验证状态；换邮箱必须重新验证
+    var sameTarget = S.fwOriginalKind === 'email' && S.fwOriginalTarget === email;
+    if (!sameTarget && !(S.fwVerify.verified && S.fwVerify.email === email)) {
+      toast('请先完成邮箱验证（点「验证」→「确认」）');
+      return;
+    }
+    payload.kind = 'email';
+    payload.target = email;
+  } else {
+    var ttEl = document.querySelector('input[name="fw-tgtype"]:checked');
+    var tgid = $('fw-tg-id').value.trim();
+    if (!tgid) { toast('请填写 TG 标识'); return; }
+    var botIds = collectFwBotIds();
+    if (!botIds.length) { toast('请至少选择一个 Bot（先在「TGBot 设置」里配置）'); return; }
+    payload.kind = 'tg';
+    payload.tg_type = ttEl ? ttEl.value : 'user';
+    payload.target = tgid;
+    payload.bot_ids = botIds;
+  }
+  var name = $('fw-name').value.trim();
+  if (!name) { toast('请填写规则名称'); return; }
+  var mtEl = document.querySelector('input[name="fw-match"]:checked');
+  payload.name = name;
+  payload.sender = $('fw-sender').value.trim();
+  payload.recipient = $('fw-recipient').value.trim();
+  payload.subject = $('fw-subject').value.trim();
+  payload.body = $('fw-body').value.trim();
+  payload.match_type = mtEl ? mtEl.value : 'equal';
+  payload.block_list = getFwBlockList();
+  payload.show_chars = parseInt($('fw-show-chars').value, 10) || 500;
+  var daysRaw = $('fw-valid-days').value.trim();
+  payload.valid_days = daysRaw === '' ? 0 : (parseInt(daysRaw, 10) || 0);
+  payload.status = $('fw-status').checked ? 1 : 0;
+  $('fw-modal-save').disabled = true;
+  try {
+    if (S.fwMode === 'edit' && S.editingFwId) {
+      await api('/api/forwards/' + S.editingFwId, { method: 'PUT', body: payload });
+      toast('保存成功');
+    } else {
+      await api('/api/forwards', { method: 'POST', body: payload });
+      toast(S.fwMode === 'copy' ? '复制新建成功' : '添加成功');
+    }
+    closeMask('mask-fw');
+    loadForwards();
+  } catch (e) {
+  } finally {
+    $('fw-modal-save').disabled = false;
+  }
+}
+
+async function deleteForwards(ids){
+  if (!ids || !ids.length) { toast('请先勾选要删除的转发'); return; }
+  var one = ids.length === 1;
+  if (!(await askConfirm({ text: one ? '确定删除该转发？' : '确定删除选中的 ' + ids.length + ' 个转发？', okText: '删除' }))) return;
+  try {
+    await api('/api/forwards', { method: 'DELETE', body: { ids: ids } });
+    S.fwSel = {};
+    toast('删除成功');
+    loadForwards();
+  } catch (e) {}
+}
+
+/* ---------- 导出（14 列，与「导入」互逆，可原样回导） ---------- */
+function fwexpSepChar(){
+  var sel = document.querySelector('input[name="fwexp-sep"]:checked');
+  var v = sel ? sel.value : 'tab';
+  if (v === 'comma') return ',';
+  if (v === 'semicolon') return ';';
+  if (v === 'custom') return $('fwexp-custom').value;
+  return '\t';
+}
+
+function openFwExport(){
+  var ids = Object.keys(S.fwSel).map(Number);
+  if (!ids.length) { toast('请先勾选要导出的转发配置'); return; }
+  var radios = document.querySelectorAll('input[name="fwexp-sep"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === 'tab';
+  $('fwexp-custom').value = '';
+  $('fwexp-custom').style.display = 'none';
+  $('fwexp-count').textContent = '将导出 ' + ids.length + ' 条转发配置';
+  openMask('mask-fw-exp');
+}
+
+function fwExportLine(it, sep){
+  var bots = (it.bots || []).map(function(b){ return b.name; }).join('|');
+  var blk = '';
+  try {
+    blk = it.block_list ? (typeof it.block_list === 'string' ? it.block_list : JSON.stringify(it.block_list)) : '';
+  } catch (e) { blk = ''; }
+  if (blk === '[]') blk = '';
+  return [
+    it.kind === 'tg' ? 'TG' : '邮箱',
+    it.kind === 'tg' ? (FW_TG_TYPE_LABEL[it.tg_type] || '-') : '-',
+    it.target,
+    bots || '-',
+    it.name,
+    fwVal(it.sender),
+    fwVal(it.recipient),
+    fwVal(it.subject),
+    fwVal(it.body),
+    it.match_type === 'equal' ? '全部匹配' : '任意匹配',
+    fwVal(blk),
+    String(it.show_chars != null ? it.show_chars : 500),
+    String(it.valid_days != null ? it.valid_days : 0),
+    it.status ? '启用' : '停用'
+  ].join(sep);
+}
+
+function doExportForwards(){
+  var sep = fwexpSepChar();
+  if (!sep) { toast('请填写自定义分隔符'); return; }
+  if (sep === '|') { toast('分隔符不能用 |（TGBot 名称内用 | 分隔）'); return; }
+  var ids = Object.keys(S.fwSel).map(Number);
+  if (!ids.length) { toast('请先勾选要导出的转发配置'); return; }
+  var lines = [];
+  for (var i = 0; i < ids.length; i++) {
+    var it = S.fwIndex[ids[i]];
+    if (it) lines.push(fwExportLine(it, sep));
+  }
+  if (!lines.length) { toast('没有可导出的转发配置'); return; }
+  var t = new Date();
+  var pad = function(n){ return (n < 10 ? '0' : '') + n; };
+  var name = '转发导出_' + t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + '_' + pad(t.getHours()) + pad(t.getMinutes()) + pad(t.getSeconds()) + '.txt';
+  downloadText(name, lines.join('\n'));
+  closeMask('mask-fw-exp');
+  toast('已导出 ' + lines.length + ' 条转发配置');
+}
+
+/* ---------- 导入（与「导出」格式互逆；Bot 名称按「TGBot 设置」解析，未验证邮箱跳过） ---------- */
+function fwimpSepChar(){
+  var sel = document.querySelector('input[name="fwimp-sep"]:checked');
+  var v = sel ? sel.value : 'tab';
+  if (v === 'comma') return ',';
+  if (v === 'semicolon') return ';';
+  if (v === 'custom') return $('fwimp-custom').value;
+  return '\t';
+}
+
+function parseFwLines(text, sep){
+  sep = sep || '\t';
+  var lines = String(text || '').split(/\r?\n/);
+  var items = [];
+  for (var i = 0; i < lines.length; i++) {
+    var trimmed = lines[i];
+    while (sep && trimmed.length >= sep.length && trimmed.slice(-sep.length) === sep) trimmed = trimmed.slice(0, -sep.length);
+    if (!trimmed.trim()) continue;
+    var p = trimmed.split(sep);
+    var kindRaw = (p[0] || '').trim();
+    var kind = (kindRaw === 'TG' || kindRaw.toLowerCase() === 'tg') ? 'tg' : 'email';
+    var tgTypeRaw = ruEmpty(p[1]);
+    var tgType = (tgTypeRaw === '群组' || tgTypeRaw === 'group') ? 'group'
+      : (tgTypeRaw === '频道' || tgTypeRaw === 'channel') ? 'channel' : 'user';
+    var botNames = ruEmpty(p[3]);
+    var it = {
+      kind: kind,
+      tg_type: kind === 'tg' ? tgType : '',
+      target: (p[2] || '').trim(),
+      bot_names: botNames ? botNames.split('|').map(function(x){ return x.trim(); }).filter(Boolean) : [],
+      name: (p[4] || '').trim(),
+      sender: ruEmpty(p[5]),
+      recipient: ruEmpty(p[6]),
+      subject: ruEmpty(p[7]),
+      body: ruEmpty(p[8]),
+      match_type: ((p[9] || '').trim() === '全部匹配' || (p[9] || '').trim() === 'equal') ? 'equal' : 'contains',
+      line: lines[i]
+    };
+    var blk = ruEmpty(p[10]);
+    if (blk) it.block_list = blk;
+    var ch = ruEmpty(p[11]);
+    if (ch && isFinite(parseInt(ch, 10))) it.show_chars = parseInt(ch, 10);
+    var vd = ruEmpty(p[12]);
+    if (vd !== '' && isFinite(parseInt(vd, 10))) it.valid_days = parseInt(vd, 10);
+    var st = ruEmpty(p[13]);
+    if (st) it.status = (st === '停用' || st === '禁用' || st === '0') ? 0 : 1;
+    items.push(it);
+  }
+  return items;
+}
+
+function openFwImport(){
+  $('fwimp-text').value = '';
+  $('fwimp-result').innerHTML = '';
+  $('fwimp-file-name').textContent = '';
+  var radios = document.querySelectorAll('input[name="fwimp-sep"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === 'tab';
+  $('fwimp-custom').value = '';
+  $('fwimp-custom').style.display = 'none';
+  openMask('mask-fw-imp');
+}
+
+async function doImportForwards(){
+  var sep = fwimpSepChar();
+  if (!sep) { toast('请填写自定义分隔符'); return; }
+  if (sep === '|') { toast('分隔符不能用 |（TGBot 名称内用 | 分隔）'); return; }
+  var items = parseFwLines($('fwimp-text').value, sep);
+  if (!items.length) { toast('请先输入或导入转发配置'); return; }
+  // TGBot 名称 → id（按「TGBot 设置」名称匹配；找不到的名称跳过该行并提示）
+  var nameToId = {};
+  var bots = S.fwBots || [];
+  for (var b = 0; b < bots.length; b++) nameToId[bots[b].name] = bots[b].id;
+  var unknown = {};
+  var payload = [];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (it.kind === 'tg') {
+      var ids = [];
+      for (var j = 0; j < it.bot_names.length; j++) {
+        var bid = nameToId[it.bot_names[j]];
+        if (bid) ids.push(bid); else unknown[it.bot_names[j]] = true;
+      }
+      if (!ids.length) { continue; }
+      it.bot_ids = ids;
+    }
+    delete it.bot_names;
+    payload.push(it);
+  }
+  $('fwimp-run').disabled = true;
+  try {
+    var r = await api('/api/forwards', { method: 'POST', body: { items: payload } });
+    var html = '<div class="hint">成功 ' + r.added + ' 条' + (r.skipped ? '，跳过 ' + r.skipped + ' 条' : '') + '，共 ' + r.total + ' 行</div>';
+    var un = Object.keys(unknown);
+    if (un.length) html += '<div class="hint" style="color:#d46b08">⚠ 未找到同名 TGBot，已跳过：' + esc(un.join('、')) + '</div>';
+    var fails = (r.results || []).filter(function(x){ return !x.ok && !x.skipped; });
+    for (var k = 0; k < fails.length && k < 10; k++) {
+      html += '<div class="hint" style="color:#cf1322">✕ ' + esc(fails[k].line) + '：' + esc(fails[k].error) + '</div>';
+    }
+    if (fails.length > 10) html += '<div class="hint" style="color:#cf1322">…另有 ' + (fails.length - 10) + ' 条失败</div>';
+    $('fwimp-result').innerHTML = html;
+    toast('导入完成：成功 ' + r.added + ' 条');
+    loadForwards();
+  } catch (e) {
+  } finally {
+    $('fwimp-run').disabled = false;
+  }
+}
+
+/* ---------- TGBot 设置（支持配置多个 Bot） ---------- */
+var fwbEditId = 0;
+
+async function loadFwBots(selIds){
+  try {
+    var d = await api('/api/tgbots');
+    S.fwBots = d.items || [];
+  } catch (e) { S.fwBots = []; }
+  renderFwBotTable();
+  renderFwBotPicker(selIds);
+}
+
+function renderFwBotPicker(selIds){
+  var list = $('fw-bots-list');
+  if (!list) return;
+  var bots = S.fwBots || [];
+  if (!bots.length) {
+    list.innerHTML = '<div class="hint" style="margin:4px 0">暂无 Bot：点右上角「去配置 TGBot」或工具栏「TGBot 设置」添加</div>';
+    return;
+  }
+  var html = '';
+  for (var i = 0; i < bots.length; i++) {
+    var b = bots[i];
+    var on = selIds && selIds.indexOf(b.id) >= 0 ? ' checked' : '';
+    html += '<label class="mbr-dom-item"><input type="checkbox" class="checkbox fw-bot-opt" data-id="' + b.id + '"' + on + '> ' + esc(b.name) +
+      (b.username ? ' <span class="hint" style="margin:0">@' + esc(b.username) + '</span>' : '') + '</label>';
+  }
+  list.innerHTML = html;
+}
+
+function renderFwBotTable(){
+  var items = S.fwBots || [];
+  var html = '';
+  if (!items.length) html = '<tr><td colspan="5"><div class="empty">暂无 Bot</div></td></tr>';
+  for (var i = 0; i < items.length; i++) {
+    var b = items[i];
+    html += '<tr>' +
+      '<td>' + esc(b.name) + '</td>' +
+      '<td>' + (b.username ? '@' + esc(b.username) : '<span style="color:#c9cdd4">—</span>') + '</td>' +
+      '<td>' + esc(b.token_masked || '') + '</td>' +
+      '<td class="col-c"><div class="switch' + (b.status ? ' on' : '') + '" data-id="' + b.id + '" data-status="' + (b.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act fwb-edit" data-id="' + b.id + '">编辑</button><button class="act danger fwb-del" data-id="' + b.id + '">删除</button></div></td>' +
+      '</tr>';
+  }
+  $('fwb-tbody').innerHTML = html;
+
+  var switches = document.querySelectorAll('#fwb-tbody .switch');
+  for (var s = 0; s < switches.length; s++) {
+    switches[s].addEventListener('click', async function(){
+      if (this.classList.contains('busy')) return;
+      var el = this;
+      var id = Number(el.getAttribute('data-id'));
+      var st = el.getAttribute('data-status') === '1' ? 0 : 1;
+      el.setAttribute('data-status', String(st));
+      el.classList.toggle('on', st === 1);
+      el.classList.add('busy');
+      try {
+        await api('/api/tgbots/' + id, { method: 'PUT', body: { status: st } });
+      } catch (e) {
+        el.setAttribute('data-status', st ? '0' : '1');
+        el.classList.toggle('on', st !== 1);
+      }
+      el.classList.remove('busy');
+    });
+  }
+  var edits = document.querySelectorAll('#fwb-tbody .fwb-edit');
+  for (var e2 = 0; e2 < edits.length; e2++) {
+    edits[e2].addEventListener('click', function(){ openFwBotEdit(Number(this.getAttribute('data-id'))); });
+  }
+  var dels = document.querySelectorAll('#fwb-tbody .fwb-del');
+  for (var d2 = 0; d2 < dels.length; d2++) {
+    dels[d2].addEventListener('click', async function(){
+      var id = Number(this.getAttribute('data-id'));
+      if (!(await askConfirm({ text: '确定删除该 Bot？删除后引用它的转发会失去该 Bot。', okText: '删除' }))) return;
+      try {
+        await api('/api/tgbots', { method: 'DELETE', body: { ids: [id] } });
+        toast('已删除');
+        fwbResetForm();
+        await loadFwBots(collectFwBotIds());
+      } catch (e) {}
+    });
+  }
+}
+
+function fwbResetForm(){
+  fwbEditId = 0;
+  $('fwb-modal-title').textContent = 'TGBot 设置（支持配置多个 Bot）';
+  $('fwb-name').value = '';
+  $('fwb-token').value = '';
+  $('fwb-token').placeholder = 'Bot Token（123456789:AAF… 格式，向 @BotFather 发送 /newbot 获取）';
+  $('fwb-username').value = '';
+  $('fwb-cancel').style.display = 'none';
+}
+
+function openFwBotEdit(id){
+  var list = S.fwBots || [];
+  var b = null;
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) b = list[i];
+  if (!b) return;
+  fwbEditId = id;
+  $('fwb-modal-title').textContent = '编辑 Bot：' + b.name;
+  $('fwb-name').value = b.name || '';
+  $('fwb-token').value = '';
+  $('fwb-token').placeholder = b.token_set ? ('Bot Token（已保存 ' + b.token_masked + '，留空不修改）') : 'Bot Token（123456789:AAF… 格式）';
+  $('fwb-username').value = b.username || '';
+  $('fwb-cancel').style.display = '';
+  $('fwb-name').focus();
+}
+
+async function saveFwBot(){
+  var name = $('fwb-name').value.trim();
+  var token = $('fwb-token').value.trim();
+  var username = $('fwb-username').value.trim();
+  if (!name) { toast('请填写 Bot 名称'); return; }
+  if (!token && !fwbEditId) { toast('请填写 Bot Token'); return; }
+  var body = { name: name, username: username };
+  if (token) body.token = token;
+  $('fwb-save').disabled = true;
+  try {
+    if (fwbEditId) {
+      await api('/api/tgbots/' + fwbEditId, { method: 'PUT', body: body });
+      toast('保存成功');
+    } else {
+      await api('/api/tgbots', { method: 'POST', body: body });
+      toast('添加成功');
+    }
+    fwbResetForm();
+    await loadFwBots(collectFwBotIds());
+  } catch (e) {
+  } finally {
+    $('fwb-save').disabled = false;
+  }
+}
+
+/* ---------- 事件绑定（转发设置模块） ---------- */
+function bindForward(){
+  $('fw-add').addEventListener('click', openFwAdd);
+  $('fw-search').addEventListener('input', function(){ S.fwQuery = this.value; S.fwPage = 1; loadForwards(); });
+  $('fw-filter').addEventListener('change', function(){ S.fwFilter = this.value; S.fwPage = 1; loadForwards(); });
+  bindSpinRefresh($('fw-refresh'), loadForwards);
+  $('fw-delete').addEventListener('click', function(){ deleteForwards(Object.keys(S.fwSel).map(Number)); });
+  $('fw-export').addEventListener('click', openFwExport);
+  $('fw-import').addEventListener('click', openFwImport);
+  $('fw-bots').addEventListener('click', function(){
+    fwbResetForm();
+    openMask('mask-fw-bots');
+    loadFwBots(collectFwBotIds());
+  });
+  $('fw-bots-open').addEventListener('click', function(){
+    fwbResetForm();
+    openMask('mask-fw-bots');
+    loadFwBots(collectFwBotIds());
+  });
+  $('fw-check-all').addEventListener('change', function(){
+    var checks = document.querySelectorAll('#fw-tbody .fw-check');
+    for (var c = 0; c < checks.length; c++) {
+      checks[c].checked = this.checked;
+      var id = Number(checks[c].getAttribute('data-id'));
+      if (this.checked) S.fwSel[id] = true; else delete S.fwSel[id];
+    }
+  });
+
+  /* 添加/编辑/复制 弹窗 */
+  $('fw-modal-save').addEventListener('click', saveFw);
+  var kinds = document.querySelectorAll('input[name="fw-kind"]');
+  for (var k = 0; k < kinds.length; k++) {
+    kinds[k].addEventListener('change', function(){ fwSetKind(this.value); });
+  }
+  $('fw-email').addEventListener('input', fwRenderVerifyState);
+  $('fw-verify-btn').addEventListener('click', fwVerifyStart);
+  $('fw-confirm-btn').addEventListener('click', fwVerifyConfirm);
+  $('fw-code').addEventListener('keydown', function(e){ if (e.key === 'Enter') fwVerifyConfirm(); });
+  $('fw-block-add').addEventListener('click', function(){
+    var wrap = $('fw-block-list');
+    var tmp = document.createElement('div');
+    tmp.innerHTML = fwBlockRowHtml();
+    var row = tmp.firstChild;
+    wrap.appendChild(row);
+    row.querySelector('.fw-block-del').addEventListener('click', function(){
+      var r = this.parentNode;
+      r.parentNode.removeChild(r);
+      if (!$('fw-block-list').querySelector('.fw-block-row')) renderFwBlockRows(null);
+    });
+  });
+
+  /* 导出 */
+  $('fwexp-run').addEventListener('click', doExportForwards);
+  var es = document.querySelectorAll('input[name="fwexp-sep"]');
+  for (var i = 0; i < es.length; i++) {
+    es[i].addEventListener('change', function(){
+      $('fwexp-custom').style.display = this.value === 'custom' ? '' : 'none';
+    });
+  }
+
+  /* 导入 */
+  $('fwimp-run').addEventListener('click', doImportForwards);
+  var is = document.querySelectorAll('input[name="fwimp-sep"]');
+  for (var j = 0; j < is.length; j++) {
+    is[j].addEventListener('change', function(){
+      $('fwimp-custom').style.display = this.value === 'custom' ? '' : 'none';
+    });
+  }
+  $('fwimp-file-btn').addEventListener('click', function(){ $('fwimp-file').click(); });
+  $('fwimp-file').addEventListener('change', function(){
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function(){
+      $('fwimp-text').value = String(reader.result || '');
+      $('fwimp-file-name').textContent = f.name + '（' + parseFwLines(reader.result, fwimpSepChar()).length + ' 行）';
+    };
+    reader.readAsText(f, 'utf-8');
+  });
+
+  /* TGBot 设置 */
+  $('fwb-save').addEventListener('click', saveFwBot);
+  $('fwb-cancel').addEventListener('click', fwbResetForm);
+}
+
 /* ---------- 全部邮件 ---------- */
 var emLoadSeq = 0;
 async function loadEmails(){
@@ -2143,6 +2927,9 @@ function bind(){
     try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
     showLogin();
   });
+
+  /* 转发设置（模块自带事件绑定） */
+  bindForward();
 
   var items = document.querySelectorAll('.nav-item');
   for (var i = 0; i < items.length; i++) {

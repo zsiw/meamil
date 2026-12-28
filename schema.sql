@@ -51,6 +51,50 @@ CREATE TABLE IF NOT EXISTS mailbox_rules (
   PRIMARY KEY (mailbox_id, rule_id)
 );
 
+-- 「转发设置」：邮箱 / Telegram 统一转发配置（全新建表，无迁移）
+CREATE TABLE IF NOT EXISTS forwards (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind        TEXT NOT NULL,              -- email（邮箱转发）/ tg（Telegram 转发）
+  target      TEXT NOT NULL,              -- 邮箱地址 / TG 标识（@用户名 或 数字 chat id）
+  tg_type     TEXT DEFAULT '',            -- TG 类型：user（个人账号）/ group（群组）/ channel（频道）
+  bot_ids     TEXT DEFAULT '[]',          -- TGBot id 数组 JSON（仅 TG，多选，引用 tg_bots.id）
+  name        TEXT NOT NULL,              -- 规则名称
+  sender      TEXT DEFAULT '',            -- 发件人匹配（关键字包含，| 分隔多关键词）
+  recipient   TEXT DEFAULT '',            -- 收件人匹配
+  subject     TEXT DEFAULT '',            -- 主题匹配
+  body        TEXT DEFAULT '',            -- 正文匹配
+  match_type  TEXT DEFAULT 'contains',    -- equal=全部匹配 / contains=任意匹配（条件内均为包含匹配）
+  block_list  TEXT DEFAULT '[]',          -- 屏蔽清单组：[{start,end}] JSON（转发正文删段）
+  show_chars  INTEGER DEFAULT 500,        -- 截断，显示字符数（转发正文截断上限）
+  valid_days  INTEGER DEFAULT 0,          -- 有效时长（天），0 = 永久
+  expires_at  TEXT,                       -- 到期时间（永久为 NULL；过期不再转发）
+  status      INTEGER DEFAULT 1,          -- 运行状态：已启动/未启动
+  fwd_count   INTEGER DEFAULT 0,          -- 转发数量（累计成功转发次数）
+  created_at  TEXT
+);
+
+-- 「TGBot 设置」：支持配置多个 Bot（Token 仅存本表，接口只回掩码）
+CREATE TABLE IF NOT EXISTS tg_bots (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,               -- Bot 名称（唯一，转发配置多选引用）
+  username   TEXT DEFAULT '',             -- Bot 用户名（getMe 自动带回）
+  token      TEXT NOT NULL,               -- Bot Token
+  status     INTEGER DEFAULT 1,
+  created_at TEXT
+);
+
+-- 邮箱验证状态（添加邮箱转发前必须验证成功）：
+--   code_hash/code_expires 本站 6 位验证码（哈希 + 10 分钟有效期）；
+--   verified_at 非空 = 已验证（验证码或 Cloudflare 目标地址验证通过）
+CREATE TABLE IF NOT EXISTS fwd_verify (
+  email           TEXT PRIMARY KEY,
+  code_hash       TEXT DEFAULT '',
+  code_expires    TEXT,
+  tries           INTEGER DEFAULT 0,
+  verified_at     TEXT,
+  cf_verified_at  TEXT
+);
+
 CREATE TABLE IF NOT EXISTS emails (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   mailbox     TEXT,

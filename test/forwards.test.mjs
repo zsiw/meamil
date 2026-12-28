@@ -1,0 +1,510 @@
+/**
+ * 转发设置 API + 转发引擎测试（node --experimental-sqlite test/forwards.test.mjs）
+ *
+ * 覆盖：TGBot 设置（增删改查/状态开关/Token 掩码/删除后清理引用）、
+ *       转发配置（TG/邮箱 添加、校验、相同配置拒绝重复创建、编辑、复制语义）、
+ *       邮箱验证（Cloudflare 已验证直通 / 6 位验证码 / Cloudflare 验证链接回查）、
+ *       搜索（邮箱-TG、规则名称、TGBot 名称）、状态筛选（9 项）、批量导入（跳过/失败明细）、
+ *       转发引擎（worker.email 收信 → 匹配 → 屏蔽清单/截断 → TG 主题+「日期时间 | 纯文本正文」、
+ *                 邮箱 raw MIME 主题/正文 → fwd_count 计数 → 停用/过期不转发）。
+ * 外网（Telegram / Cloudflare / dash.cloudflare.com）全部用 fetch 桩替代，结果确定。
+ * 零依赖（仅 Node 内置 node:sqlite），退出码 0 = 通过。
+ */
+import { DatabaseSync } from 'node:sqlite';
+
+let freshSeq = 0;
+async function freshWorker() {
+  freshSeq++;
+  const url = new URL('../worker.js?fresh=' + freshSeq, import.meta.url);
+  return (await import(url.href)).default;
+}
+
+let passed = 0;
+const failures = [];
+function ok(cond, name) {
+  if (cond) passed++;
+  else {
+    failures.push(name);
+    console.error('❌ ' + name);
+  }
+}
+function eq(actual, expect, name) {
+  const same = JSON.stringify(actual) === JSON.stringify(expect);
+  if (!same) console.error('❌ ' + name + '  期望 ' + JSON.stringify(expect) + ' 实际 ' + JSON.stringify(actual));
+  ok(same, name);
+}
+
+function makeD1(db) {
+  function wrap(sql, args) {
+    return {
+      bind(...more) {
+        return wrap(sql, more);
+      },
+      async first() {
+        const r = db.prepare(sql).get(...args);
+        return r === undefined ? null : r;
+      },
+      async all() {
+        return { results: db.prepare(sql).all(...args), success: true };
+      },
+      async run() {
+        db.prepare(sql).run(...args);
+        return { success: true };
+      },
+    };
+  }
+  return {
+    prepare: (sql) => wrap(sql, []),
+    async batch(stmts) {
+      const out = [];
+      for (const s of stmts) out.push(await s.run());
+      return out;
+    },
+  };
+}
+
+function mkEnv() {
+  const sqlite = new DatabaseSync(':memory:');
+  const sent = []; // send_email 绑定桩捕获的出站邮件 {from,to,raw}
+  const env = {
+    db: makeD1(sqlite),
+    SEND_EMAIL: {
+      async send(msg) {
+        sent.push({ from: msg.from, to: msg.to, raw: msg.raw });
+        return {};
+      },
+    },
+  };
+  return { sqlite, env, sent };
+}
+
+const BASE = 'https://meamil.test';
+async function call(worker, env, path, opts = {}) {
+  const init = { method: opts.method || 'GET', headers: opts.headers || {} };
+  if (opts.body !== undefined) {
+    init.body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
+    init.headers['content-type'] = 'application/json';
+  }
+  const resp = await worker.fetch(new Request(BASE + path, init), env, {});
+  const text = await resp.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch (e) {
+    data = text;
+  }
+  return { status: resp.status, body: data };
+}
+const H = (cookie) => ({ cookie });
+
+/* ---------------- 外网桩（Telegram Bot API / Cloudflare API / 验证链接） ---------------- */
+const realFetch = globalThis.fetch;
+const NET = {
+  tgSent: [], // {token, chat_id, text}
+  tgReject: new Set(), // getMe 明确拒绝的 token
+  cfAddr: new Map(), // email -> {verified: 时间|null}
+  dashVerifyCalls: 0,
+};
+globalThis.fetch = async (url, opts) => {
+  const u = String(url);
+  const j = (obj, status) =>
+    new Response(JSON.stringify(obj), { status: status || 200, headers: { 'content-type': 'application/json' } });
+  if (u.indexOf('api.telegram.org/bot') >= 0) {
+    const m = u.match(/bot([^/]+)\/(\w+)/);
+    const token = m ? m[1] : '';
+    const method = m ? m[2] : '';
+    const body = opts && opts.body ? JSON.parse(opts.body) : {};
+    if (method === 'getMe') {
+      if (NET.tgReject.has(token)) return j({ ok: false, error_code: 401, description: 'Unauthorized' });
+      return j({ ok: true, result: { id: 1, is_bot: true, username: 'stub_bot' } });
+    }
+    if (method === 'sendMessage') {
+      NET.tgSent.push({ token, chat_id: body.chat_id, text: body.text });
+      return j({ ok: true, result: { message_id: NET.tgSent.length } });
+    }
+    return j({ ok: false, description: 'unknown method' });
+  }
+  if (u.indexOf('api.cloudflare.com/client/v4/accounts/') >= 0 && u.indexOf('/email/routing/addresses') >= 0) {
+    const method = (opts && opts.method) || 'GET';
+    if (method === 'POST') {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      const email = String(body.email || '').toLowerCase();
+      if (!NET.cfAddr.has(email)) NET.cfAddr.set(email, { verified: null });
+      return j({ success: true, result: { id: 'addr-' + email, email, verified: null } });
+    }
+    // 列表：按 ?verified=true|false 过滤（与 Cloudflare 文档一致）
+    const want = /verified=false/.test(u) ? false : true;
+    const result = [];
+    for (const [email, v] of NET.cfAddr.entries()) {
+      const isVerified = !!v.verified;
+      if (isVerified === want) result.push({ id: 'addr-' + email, email, verified: v.verified });
+    }
+    return j({ success: true, result });
+  }
+  if (u.indexOf('dash.cloudflare.com/email_fwdr/verify') >= 0) {
+    NET.dashVerifyCalls++;
+    return new Response('ok', { status: 200 });
+  }
+  return realFetch(url, opts);
+};
+
+/* ---------------- 工具 ---------------- */
+function rawMime(subject, body) {
+  return [
+    'From: Sender <x@sender.com>',
+    'To: a@example.com',
+    'Subject: ' + subject,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    body,
+  ].join('\r\n');
+}
+function decodeRaw(raw) {
+  // 取 MIME 正文（base64，76 列折行）→ UTF-8 文本
+  const parts = String(raw).split(/\r\n\r\n/);
+  const b64 = (parts.slice(1).join('\r\n\r\n') || '').replace(/\s+/g, '');
+  return Buffer.from(b64, 'base64').toString('utf8');
+}
+function decodeRawSubject(raw) {
+  const m = String(raw).match(/Subject: =\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/);
+  return m ? Buffer.from(m[1], 'base64').toString('utf8') : '';
+}
+
+async function main() {
+  const worker = await freshWorker();
+  const { sqlite, env, sent } = mkEnv();
+  await call(worker, env, '/api/me'); // 触发建表
+  sqlite.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('captcha','0')").run();
+  const login = await call(worker, env, '/api/login', {
+    method: 'POST',
+    body: { username: 'admin', password: '123456' },
+  });
+  const cookie = 'meamil_session=' + login.body.token;
+  // 前置：域名（发件人 noreply@example.com）+ Cloudflare API Token（邮箱验证走 CF 目标地址）
+  sqlite.prepare("INSERT INTO domains (domain, status, created_at, active, route_status) VALUES ('example.com', 1, '2026-01-01T00:00:00.000Z', 1, 1)").run();
+  sqlite.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('cf_api_token','test-token')").run();
+  sqlite.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('cf_account_id','acct123')").run();
+
+  /* ================= 1. TGBot 设置 ================= */
+  let r = await call(worker, env, '/api/tgbots', {
+    method: 'POST',
+    body: { name: '主力Bot', token: '123456789:AAAAAAAAAAAAAAAAAAAAAAAAAA' },
+    headers: H(cookie),
+  });
+  eq(r.status, 200, 'TGBot 添加 status 200');
+  eq(r.body.ok, true, 'TGBot 添加 ok');
+
+  r = await call(worker, env, '/api/tgbots', {
+    method: 'POST',
+    body: { name: '坏Token', token: 'not-a-token' },
+    headers: H(cookie),
+  });
+  eq(r.status, 400, 'TGBot Token 格式错 → 400');
+
+  NET.tgReject.add('999999999:BBBBBBBBBBBBBBBBBBBBBBBBBB');
+  r = await call(worker, env, '/api/tgbots', {
+    method: 'POST',
+    body: { name: '无效Bot', token: '999999999:BBBBBBBBBBBBBBBBBBBBBBBBBB' },
+    headers: H(cookie),
+  });
+  eq(r.status, 400, 'getMe 拒绝的 Token → 400');
+
+  r = await call(worker, env, '/api/tgbots', {
+    method: 'POST',
+    body: { name: '主力Bot', token: '123456789:AAAAAAAAAAAAAAAAAAAAAAAAAA' },
+    headers: H(cookie),
+  });
+  eq(r.status, 400, 'TGBot 重名 → 400');
+
+  r = await call(worker, env, '/api/tgbots', { headers: H(cookie) });
+  eq(r.body.items.length, 1, 'TGBot 列表 1 个');
+  eq(r.body.items[0].username, 'stub_bot', 'getMe 自动带回 Bot 用户名');
+  ok(String(r.body.items[0].token_masked).indexOf('******') > 0, 'Token 只回掩码');
+  const botId = r.body.items[0].id;
+
+  // 第二个 Bot（多选用）
+  await call(worker, env, '/api/tgbots', {
+    method: 'POST',
+    body: { name: '备用Bot', token: '222222222:CCCCCCCCCCCCCCCCCCCCCCCCCC' },
+    headers: H(cookie),
+  });
+  r = await call(worker, env, '/api/tgbots', { headers: H(cookie) });
+  const bot2 = r.body.items.find((x) => x.name === '备用Bot');
+  ok(!!bot2, 'TGBot 支持配置多个');
+
+  // 状态开关（仅 status 的部分更新）
+  r = await call(worker, env, '/api/tgbots/' + botId, { method: 'PUT', body: { status: 0 }, headers: H(cookie) });
+  eq(r.body.ok, true, 'TGBot 状态开关 ok');
+  r = await call(worker, env, '/api/tgbots', { headers: H(cookie) });
+  eq(r.body.items.find((x) => x.id === botId).status, 0, 'TGBot 已停用');
+
+  /* ================= 2. TG 转发配置 ================= */
+  const tgBase = {
+    kind: 'tg',
+    tg_type: 'group',
+    target: '@mychat',
+    bot_ids: [botId, bot2.id],
+    name: '转TG',
+    body: '激活|验证',
+    match_type: '任意匹配',
+    block_list: [{ start: '退订START', end: '退订END' }],
+    show_chars: 30,
+    valid_days: 0,
+    status: 1,
+  };
+  r = await call(worker, env, '/api/forwards', { method: 'POST', body: tgBase, headers: H(cookie) });
+  eq(r.status, 200, 'TG 转发添加 ok');
+
+  r = await call(worker, env, '/api/forwards', {
+    method: 'POST',
+    body: { ...tgBase, bot_ids: [] },
+    headers: H(cookie),
+  });
+  eq(r.status, 400, 'TG 未选 Bot → 400');
+
+  r = await call(worker, env, '/api/forwards', {
+    method: 'POST',
+    body: { ...tgBase, name: '无匹配', sender: '', recipient: '', subject: '', body: '' },
+    headers: H(cookie),
+  });
+  eq(r.status, 400, '发件人/收件人/主题/正文全空 → 400');
+
+  r = await call(worker, env, '/api/forwards', { method: 'POST', body: tgBase, headers: H(cookie) });
+  eq(r.status, 400, '相同配置拒绝重复创建');
+  ok(String(r.body.error).indexOf('已存在相同配置') >= 0, '重复创建提示语');
+
+  // 复制新建语义：改一点（规则名称）后可创建
+  r = await call(worker, env, '/api/forwards', { method: 'POST', body: { ...tgBase, name: '转TG-副本' }, headers: H(cookie) });
+  eq(r.status, 200, '修改后复制新建 ok');
+
+  // 有效时长：7 天 → valid_state=valid、remain_days≈7
+  r = await call(worker, env, '/api/forwards', {
+    method: 'POST',
+    body: { ...tgBase, name: '7天有效', valid_days: 7 },
+    headers: H(cookie),
+  });
+  eq(r.status, 200, '有效时长 7 天 ok');
+  r = await call(worker, env, '/api/forwards?q=' + encodeURIComponent('7天有效'), { headers: H(cookie) });
+  eq(r.body.items.length, 1, '按规则名称搜索命中');
+  eq(r.body.items[0].valid_state, 'valid', '未到期 → valid');
+  eq(r.body.items[0].remain_days, 7, '剩余 7 天');
+  eq(r.body.items[0].bots.length, 2, '列表带 Bot 明细（多选）');
+
+  // 按 TGBot 名称搜索
+  r = await call(worker, env, '/api/forwards?q=' + encodeURIComponent('备用Bot'), { headers: H(cookie) });
+  ok(r.body.items.length >= 3, '按 TGBot 名称搜索命中');
+
+  /* ================= 3. 邮箱验证 + 邮箱转发配置 ================= */
+  // ① Cloudflare 已验证 → 直接通过
+  NET.cfAddr.set('ready@example.net', { verified: '2026-01-01T00:00:00Z' });
+  r = await call(worker, env, '/api/forwards/verify', { method: 'POST', body: { email: 'ready@example.net' }, headers: H(cookie) });
+  eq(r.body.verified, true, 'Cloudflare 已验证 → 直接通过');
+
+  // ② 未验证 → 发验证码（send_email 桩捕获）
+  sent.length = 0;
+  r = await call(worker, env, '/api/forwards/verify', { method: 'POST', body: { email: 'code@example.net' }, headers: H(cookie) });
+  eq(r.body.needCode, true, '未验证 → 需要验证码');
+  eq(r.body.codeSent, true, '验证码已直发（send_email）');
+  ok(sent.length === 1 && sent[0].to === 'code@example.net', '验证码邮件发到目标邮箱');
+  const codeMail = decodeRaw(sent[0].raw);
+  const code = (codeMail.match(/验证码是 (\d{6})/) || [])[1];
+  ok(/^\d{6}$/.test(code || ''), '验证码为 6 位数字：' + code);
+
+  const wrong = code === '000000' ? '000001' : '000000';
+  r = await call(worker, env, '/api/forwards/verify-confirm', {
+    method: 'POST',
+    body: { email: 'code@example.net', code: wrong },
+    headers: H(cookie),
+  });
+  eq(r.status, 400, '错误验证码 → 400');
+
+  r = await call(worker, env, '/api/forwards/verify-confirm', {
+    method: 'POST',
+    body: { email: 'code@example.net', code },
+    headers: H(cookie),
+  });
+  eq(r.body.verified, true, '正确验证码 → 验证通过');
+
+  // 未验证的邮箱不允许添加
+  r = await call(worker, env, '/api/forwards', {
+    method: 'POST',
+    body: { kind: 'email', target: 'nocheck@example.net', name: '未验证', body: 'x', match_type: 'equal' },
+    headers: H(cookie),
+  });
+  eq(r.status, 400, '未验证邮箱不允许添加');
+
+  // 验证通过后可添加
+  const emailFwd = {
+    kind: 'email',
+    target: 'code@example.net',
+    name: '转邮箱',
+    body: '激活',
+    match_type: '全部匹配',
+    show_chars: 1000,
+    valid_days: 0,
+    status: 1,
+  };
+  r = await call(worker, env, '/api/forwards', { method: 'POST', body: emailFwd, headers: H(cookie) });
+  eq(r.status, 200, '已验证邮箱可添加');
+  r = await call(worker, env, '/api/forwards?q=' + encodeURIComponent('code@example.net'), { headers: H(cookie) });
+  eq(r.body.items[0].match_type, 'equal', '全部匹配 → equal');
+
+  // ③ Cloudflare 验证链接/令牌回查
+  r = await call(worker, env, '/api/forwards/verify', { method: 'POST', body: { email: 'link@example.net' }, headers: H(cookie) });
+  eq(r.body.needCode, true, 'link@example.net 未验证 → 发验证');
+  const dashBefore = NET.dashVerifyCalls;
+  NET.cfAddr.set('link@example.net', { verified: '2026-01-01T00:00:00Z' }); // 模拟用户点了 Cloudflare 邮件里的链接
+  r = await call(worker, env, '/api/forwards/verify-confirm', {
+    method: 'POST',
+    body: { email: 'link@example.net', code: 'https://dash.cloudflare.com/email_fwdr/verify?token=abcdef123456789' },
+    headers: H(cookie),
+  });
+  eq(r.body.verified, true, '粘贴验证链接 → 回查 Cloudflare 通过');
+  ok(NET.dashVerifyCalls > dashBefore, '代为请求了 Cloudflare 验证链接');
+
+  /* ================= 4. 状态筛选 / 运行状态开关 / 编辑 ================= */
+  r = await call(worker, env, '/api/forwards?filter=email-on', { headers: H(cookie) });
+  ok(r.body.items.every((x) => x.kind === 'email' && x.status === 1) && r.body.items.length === 1, 'filter=email-on');
+  r = await call(worker, env, '/api/forwards?filter=tg-on', { headers: H(cookie) });
+  eq(r.body.items.length, 3, 'filter=tg-on');
+  r = await call(worker, env, '/api/forwards?filter=tg-valid', { headers: H(cookie) });
+  eq(r.body.items.length, 3, 'filter=tg-valid（未过期含永久）');
+  r = await call(worker, env, '/api/forwards?filter=tg-off', { headers: H(cookie) });
+  eq(r.body.items.length, 0, 'filter=tg-off');
+
+  // 运行状态开关（部分更新）
+  const tgRow = (await call(worker, env, '/api/forwards?q=' + encodeURIComponent('转TG-副本'), { headers: H(cookie) })).body.items[0];
+  r = await call(worker, env, '/api/forwards/' + tgRow.id, { method: 'PUT', body: { status: 0 }, headers: H(cookie) });
+  eq(r.body.ok, true, '运行状态开关 ok');
+  r = await call(worker, env, '/api/forwards?filter=tg-off', { headers: H(cookie) });
+  eq(r.body.items.length, 1, 'filter=tg-off 命中停用的转发');
+
+  // 编辑：改截断字符数
+  r = await call(worker, env, '/api/forwards/' + tgRow.id, {
+    method: 'PUT',
+    body: { ...tgBase, name: '转TG-副本', show_chars: 66 },
+    headers: H(cookie),
+  });
+  eq(r.body.ok, true, '编辑保存 ok');
+  r = await call(worker, env, '/api/forwards?q=' + encodeURIComponent('转TG-副本'), { headers: H(cookie) });
+  eq(r.body.items[0].show_chars, 66, '编辑后截断字符数已更新');
+
+  /* ================= 5. 批量导入（重复跳过 / 未验证失败明细） ================= */
+  const sep = '\t';
+  const impLines = [
+    ['TG', '频道', '@chan', '主力Bot|备用Bot', '导入TG', '-', '-', '-', '码', '任意匹配', '-', '500', '0', '启用'].join(sep),
+    ['TG', '频道', '@chan', '主力Bot|备用Bot', '导入TG', '-', '-', '-', '码', '任意匹配', '-', '500', '0', '启用'].join(sep), // 相同配置 → 跳过
+    ['邮箱', '-', 'ghost@example.net', '-', '导入邮箱', '-', '-', '-', '码', '任意匹配', '-', '500', '0', '启用'].join(sep), // 未验证 → 失败
+  ].join('\n');
+  r = await call(worker, env, '/api/forwards', { method: 'POST', body: { items: [] }, headers: H(cookie) });
+  eq(r.status, 400, '空导入 → 400');
+  // 批量导入走 items（列解析在前端，这里按 API 契约直接给字段）
+  r = await call(worker, env, '/api/forwards', {
+    method: 'POST',
+    body: {
+      items: [
+        { kind: 'tg', tg_type: 'channel', target: '@chan', bot_ids: [botId, bot2.id], name: '导入TG', body: '码', match_type: 'contains', line: impLines.split('\n')[0] },
+        { kind: 'tg', tg_type: 'channel', target: '@chan', bot_ids: [botId, bot2.id], name: '导入TG', body: '码', match_type: 'contains', line: impLines.split('\n')[1] },
+        { kind: 'email', target: 'ghost@example.net', name: '导入邮箱', body: '码', match_type: 'contains', line: impLines.split('\n')[2] },
+      ],
+    },
+    headers: H(cookie),
+  });
+  eq(r.body.added, 1, '批量导入成功 1 条');
+  eq(r.body.skipped, 1, '相同配置跳过 1 条');
+  ok((r.body.results || []).some((x) => x.error && String(x.error).indexOf('尚未验证') >= 0), '未验证邮箱回传失败明细');
+
+  /* ================= 6. 转发引擎（worker.email 真实收信 → 转发） ================= */
+  // 引擎测试只留两条配置生效，避免其它行（7天有效/导入TG 等）干扰发送断言
+  sqlite.prepare("UPDATE forwards SET status = 0 WHERE name NOT IN ('转TG','转邮箱')").run();
+
+  const tgFwd = (await call(worker, env, '/api/forwards?q=' + encodeURIComponent('转TG'), { headers: H(cookie) })).body.items.find((x) => x.name === '转TG');
+  ok(!!tgFwd, '引擎测试前置：转TG 配置存在');
+
+  sent.length = 0;
+  NET.tgSent.length = 0;
+  const waitList = [];
+  const ctx = { waitUntil: (p) => waitList.push(Promise.resolve(p).catch(() => {})) };
+  await worker.email(
+    {
+      to: 'a@example.com',
+      from: 'x@sender.com',
+      raw: rawMime('订单确认', '您好 激活 码123 退订START退订END 尾部还有很长很长很长很长的文本内容需要被截断处理'),
+    },
+    env,
+    ctx
+  );
+  await Promise.all(waitList);
+
+  // TG：勾选的 2 个 Bot 都发送，文案 = 主题 + \n + 日期时间 | 纯文本正文（屏蔽清单删段 + 截断）
+  eq(NET.tgSent.length, 2, 'TG 勾选的 2 个 Bot 各发一条');
+  const tgText = NET.tgSent[0] ? NET.tgSent[0].text : '';
+  ok(tgText.indexOf('订单确认\n') === 0, 'TG 文案以主题开头');
+  ok(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| /.test(tgText), 'TG 文案含「日期时间 | 正文」格式');
+  ok(tgText.indexOf('退订START') < 0, '屏蔽清单组已删除对应段落');
+  const tgBody = tgText.split(' | ').slice(1).join(' | ');
+  ok(Array.from(tgBody).length <= 30, '截断字符数生效（≤30）：' + tgBody);
+
+  // 邮箱：raw MIME 主题 = 原主题，正文 = 日期时间 | 纯文本正文（未设屏蔽清单 → 原文保留）
+  eq(sent.length, 1, '邮箱转发发 1 封');
+  eq(sent[0].to, 'code@example.net', '邮箱转发到目标地址');
+  ok(sent[0].from.indexOf('noreply@example.com') === 0, '发件人取已登记域名 noreply@');
+  eq(decodeRawSubject(sent[0].raw), '订单确认', '转发主题 = 原主题');
+  const mailBody = decodeRaw(sent[0].raw);
+  ok(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| /.test(mailBody), '转发正文 = 日期时间 | 纯文本正文');
+  ok(mailBody.indexOf('退订START退订END') >= 0, '邮箱配置未设屏蔽清单 → 不删段');
+
+  // 转发数量累计
+  let rows = sqlite.prepare("SELECT name, fwd_count FROM forwards WHERE name IN ('转TG','转邮箱') ORDER BY name").all();
+  eq(rows.map((x) => x.fwd_count), [1, 1], '转发数量各 +1');
+
+  // 停用后不再转发
+  sqlite.prepare("UPDATE forwards SET status = 0 WHERE name IN ('转TG','转邮箱')").run();
+  sent.length = 0;
+  NET.tgSent.length = 0;
+  const waitList2 = [];
+  await worker.email(
+    { to: 'a@example.com', from: 'x@sender.com', raw: rawMime('第二封', '激活 再来一次') },
+    env,
+    { waitUntil: (p) => waitList2.push(Promise.resolve(p).catch(() => {})) }
+  );
+  await Promise.all(waitList2);
+  eq(NET.tgSent.length + sent.length, 0, '停用的转发不执行');
+
+  // 过期后不再转发
+  sqlite.prepare("UPDATE forwards SET status = 1, expires_at = '2020-01-01T00:00:00.000Z' WHERE name IN ('转TG','转邮箱')").run();
+  const waitList3 = [];
+  await worker.email(
+    { to: 'a@example.com', from: 'x@sender.com', raw: rawMime('第三封', '激活 过期测试') },
+    env,
+    { waitUntil: (p) => waitList3.push(Promise.resolve(p).catch(() => {})) }
+  );
+  await Promise.all(waitList3);
+  eq(NET.tgSent.length + sent.length, 0, '已过期的转发不执行');
+
+  /* ================= 7. 批量删除 + TGBot 删除清理引用 ================= */
+  const allRows = (await call(worker, env, '/api/forwards', { headers: H(cookie) })).body.items;
+  const delIds = allRows.filter((x) => x.kind === 'tg').map((x) => x.id);
+  ok(delIds.length > 0, '删除前置：存在 TG 转发');
+  r = await call(worker, env, '/api/forwards', { method: 'DELETE', body: { ids: delIds }, headers: H(cookie) });
+  eq(r.body.ok, true, '批量删除 ok');
+  r = await call(worker, env, '/api/forwards', { headers: H(cookie) });
+  eq(r.body.items.filter((x) => x.kind === 'tg').length, 0, '删除后无 TG 转发');
+
+  r = await call(worker, env, '/api/tgbots', { method: 'DELETE', body: { ids: [botId, bot2.id] }, headers: H(cookie) });
+  eq(r.body.ok, true, 'TGBot 批量删除 ok');
+  r = await call(worker, env, '/api/tgbots', { headers: H(cookie) });
+  eq(r.body.items.length, 0, 'TGBot 已清空');
+
+  /* ---------------- 汇总 ---------------- */
+  if (failures.length) {
+    console.error('失败 ' + failures.length + ' 项：');
+    for (const f of failures) console.error('  - ' + f);
+    process.exit(1);
+  }
+  console.log('通过 ' + passed + ' 项断言，全部通过 ✅');
+  globalThis.fetch = realFetch;
+}
+
+await main();

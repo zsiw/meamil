@@ -92,6 +92,9 @@ hasAll(tables.key_rules, ['id', 'sender', 'recipient', 'body', 'subject', 'match
 hasAll(tables.emails, ['id', 'mailbox', 'from_name', 'from_addr', 'to_addr', 'subject', 'preview', 'body_html', 'body_text', 'received_at', 'raw_src'], 'emails 列齐全（含 raw_src）');
 hasAll(tables.activity, ['id', 'type', 'detail', 'created_at'], 'activity 列齐全');
 hasAll(tables.mailbox_rules, ['mailbox_id', 'rule_id'], 'mailbox_rules 列齐全');
+hasAll(tables.forwards, ['id', 'kind', 'target', 'tg_type', 'bot_ids', 'name', 'sender', 'recipient', 'subject', 'body', 'match_type', 'block_list', 'show_chars', 'valid_days', 'expires_at', 'status', 'fwd_count', 'created_at'], 'forwards 列齐全（转发设置）');
+hasAll(tables.tg_bots, ['id', 'name', 'username', 'token', 'status', 'created_at'], 'tg_bots 列齐全（TGBot 设置）');
+hasAll(tables.fwd_verify, ['email', 'code_hash', 'code_expires', 'tries', 'verified_at', 'cf_verified_at'], 'fwd_verify 列齐全（邮箱验证）');
 
 /* ---- 2. key_rules 不许再有 name ---- */
 ok(!(tables.key_rules || []).includes('name'), 'key_rules 不含 name（名称字段已移除）');

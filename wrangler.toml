@@ -27,3 +27,10 @@ command = "npm install --no-audit --no-fund && npm run build"
 binding = "db"
 database_name = "meamil"
 # database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"   # 手动指定已有数据库时才需要
+
+# 出站发信绑定（「转发设置」→ 邮箱转发、邮箱验证码直发用）：
+# 用自有域名发信（发件人自动取 noreply@<已登记域名>）；Workers 免费版只能发给
+# 已在 Cloudflare「Email Routing → 目标地址」验证过的收件人，
+# 「转发设置 → 添加邮箱」流程已内置该验证，正常部署无需额外配置。
+[[send_email]]
+name = "SEND_EMAIL"

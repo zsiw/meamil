@@ -6,7 +6,7 @@
 <title>Meamil · 域名邮箱管理</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="50x50">
-<link rel="stylesheet" href="/assets/admin.c782df2d.css">
+<link rel="stylesheet" href="/assets/admin.6830e391.css">
 </head>
 <body>
 
@@ -83,6 +83,10 @@
       <div class="nav-item" data-page="rules">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
         <span class="nav-label">规则管理</span>
+      </div>
+      <div class="nav-item" data-page="forward">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        <span class="nav-label">转发设置</span>
       </div>
       <div class="nav-item" data-page="domains">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 010 18a15 15 0 010-18"/></svg>
@@ -238,6 +242,55 @@
           </div>
           <div class="pager">
             <nav class="pagination" id="ru-pagination"></nav>
+          </div>
+        </div>
+      </section>
+
+      <!-- 转发设置 -->
+      <section id="page-forward" class="hidden">
+        <div class="panel">
+          <div class="toolbar">
+            <button class="btn btn-primary" id="fw-add">＋ 添加转发</button>
+            <input class="inp search" id="fw-search" placeholder="搜索邮箱/TG、规则名称、TGBot 名称">
+            <select class="sel" id="fw-filter">
+              <option value="">全部</option>
+              <option value="email-on">邮箱启动</option>
+              <option value="email-off">邮箱未启动</option>
+              <option value="tg-on">TG启动</option>
+              <option value="tg-off">TG未启动</option>
+              <option value="email-valid">邮箱有效</option>
+              <option value="email-expired">邮箱已过期</option>
+              <option value="tg-valid">TG有效</option>
+              <option value="tg-expired">TG已过期</option>
+            </select>
+            <button class="btn btn-ghost btn-refresh" id="fw-refresh" title="刷新"><svg class="spin-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>刷新</button>
+            <button class="btn btn-danger" id="fw-delete" title="删除选中">批量删除</button>
+            <button class="btn btn-ghost" id="fw-export" title="导出勾选的转发配置（可原样回导）">导出</button>
+            <button class="btn btn-ghost" id="fw-import" title="导入转发配置">导入</button>
+            <button class="btn btn-ghost" id="fw-bots" title="TGBot 设置（支持配置多个 Bot）">TGBot 设置</button>
+            <div class="grow"></div>
+            <span class="count">共 <b id="fw-total">0</b> 个转发</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:44px"><input type="checkbox" class="checkbox" id="fw-check-all"></th>
+                  <th>邮箱/TG</th>
+                  <th>规则名称</th>
+                  <th class="col-c">转发数量</th>
+                  <th class="col-c">运行状态</th>
+                  <th class="col-c">添加时间</th>
+                  <th class="col-c">剩余时间</th>
+                  <th class="col-c">有效状态</th>
+                  <th class="col-r">操作</th>
+                </tr>
+              </thead>
+              <tbody id="fw-tbody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <nav class="pagination" id="fw-pagination"></nav>
           </div>
         </div>
       </section>
@@ -682,7 +735,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
     </div>
     <div class="field-group" id="cf-fields-user">
       <input class="field" id="cf-token-user" type="password" placeholder="用户 API Token" autocomplete="off">
-      <div class="hint">在 dash.cloudflare.com/profile/api-tokens 创建；<b>无需填写账户 ID</b>，保存时自动获取。权限需包含 Zone（Zone Edit）/ Zone DNS（Read）/ Email Routing（Edit），区域选“全部区域”。</div>
+      <div class="hint">在 dash.cloudflare.com/profile/api-tokens 创建；<b>无需填写账户 ID</b>，保存时自动获取。权限需包含 Zone（Zone Edit）/ Zone DNS（Read）/ Email Routing（Edit）/ Email Routing Addresses（Read + Write，「转发设置 → 添加邮箱」验证目标邮箱用），区域选“全部区域”。</div>
     </div>
     <div class="field-group" id="cf-fields-account" style="display:none">
       <input class="field" id="cf-token-account" type="password" placeholder="账户 API Token（cfat_ 开头）" autocomplete="off">
@@ -690,7 +743,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
       <div class="hint">账户令牌以 cfat_ 开头；账户 ID 在 dash.cloudflare.com 首页 URL 里那串 32 位字符，不填则自动获取。</div>
     </div>
     <input class="field" id="cf-worker" placeholder="Worker 名称（邮件路由目标，默认 meamil）" autocomplete="off">
-    <div class="hint">Token 权限需包含：Zone（Zone Edit）、Zone DNS（Read）、Email Routing（Edit），区域选“全部区域”。<br>添加域名时自动加入免费计划并获取已分配的名称服务器；活动状态、邮件路由开关也通过该 Token 同步。</div>
+    <div class="hint">Token 权限需包含：Zone（Zone Edit）、Zone DNS（Read）、Email Routing（Edit）、Email Routing Addresses（Read + Write，「转发设置 → 添加邮箱」验证目标邮箱用），区域选“全部区域”。<br>添加域名时自动加入免费计划并获取已分配的名称服务器；活动状态、邮件路由开关也通过该 Token 同步。</div>
     </div>
     <div class="modal-foot split">
       <button class="btn btn-danger" id="cf-clear">清除 Token</button>
@@ -809,6 +862,166 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
   </div>
 </div>
 
+<!-- 转发 添加/编辑/复制 弹窗（添加邮箱 / 添加 TG 两种模式 + 公共规则配置） -->
+<div class="mask" id="mask-fw">
+  <div class="modal">
+    <button class="modal-close" title="关闭" onclick="closeMask('mask-fw')">×</button>
+    <h3 id="fw-modal-title">添加转发</h3>
+    <div class="modal-body">
+      <div class="radio-line" id="fw-kind-row">
+        <label><input type="radio" name="fw-kind" value="email" checked> 添加邮箱</label>
+        <label><input type="radio" name="fw-kind" value="tg"> 添加 TG</label>
+      </div>
+      <div id="fw-email-wrap">
+        <div class="fw-verify-row">
+          <input class="field" id="fw-email" placeholder="要转发到的邮箱地址，如 you@example.com" autocomplete="off">
+          <button class="btn btn-ghost" id="fw-verify-btn" type="button">验证</button>
+        </div>
+        <div class="fw-verify-row">
+          <input class="field" id="fw-code" placeholder="验证码（或 Cloudflare 验证邮件里的验证链接/令牌）" autocomplete="off">
+          <button class="btn btn-ghost" id="fw-confirm-btn" type="button">确认</button>
+        </div>
+        <div class="hint" id="fw-verify-state" style="margin:6px 0 0">未验证：输入邮箱后点「验证」</div>
+        <div class="hint">验证流程：点「验证」→ Cloudflare 已验证则直接通过；否则给该邮箱发验证（Cloudflare 验证邮件 + 6 位验证码尽力直发），收到后填入验证码/验证链接点「确认」，<b>验证成功后才能添加</b>。</div>
+      </div>
+      <div id="fw-tg-wrap" style="display:none">
+        <div class="radio-line" id="fw-tgtype-row">
+          <span>TG 类型</span>
+          <label><input type="radio" name="fw-tgtype" value="user" checked> 个人账号</label>
+          <label><input type="radio" name="fw-tgtype" value="group"> 群组</label>
+          <label><input type="radio" name="fw-tgtype" value="channel"> 频道</label>
+        </div>
+        <input class="field" id="fw-tg-id" placeholder="TG 标识：@用户名 或 数字 chat id（群组/频道如 -100…）" autocomplete="off">
+        <div class="mbr-dom-head" style="margin-top:12px">
+          <span>选择 Bot（可多选，需先在「TGBot 设置」配置）</span>
+          <span class="hint" style="margin:0"><a class="link-btn" id="fw-bots-open">去配置 TGBot</a></span>
+        </div>
+        <div class="mbr-dom-list" id="fw-bots-list"></div>
+      </div>
+      <div class="ru-row"><span class="ru-lab">规则名称</span><input class="field" id="fw-name" placeholder="规则名称（必填）"></div>
+      <div class="ru-row"><span class="ru-lab">发件人</span><input class="field" id="fw-sender" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
+      <div class="ru-row"><span class="ru-lab">收件人</span><input class="field" id="fw-recipient" placeholder="匹配邮箱地址关键字，多个用 | 分隔"></div>
+      <div class="ru-row"><span class="ru-lab">主题</span><input class="field" id="fw-subject" placeholder="匹配主题关键字，多个用 | 分隔"></div>
+      <div class="ru-row"><span class="ru-lab">正文</span><input class="field" id="fw-body" placeholder="多关键词用 | 分隔"></div>
+      <div class="radio-line" style="margin-top:12px">
+        <span>匹配方式</span>
+        <label><input type="radio" name="fw-match" value="equal" checked> 全部匹配</label>
+        <label><input type="radio" name="fw-match" value="contains"> 任意匹配</label>
+      </div>
+      <div class="hint" style="margin:6px 0 0">全部匹配：填写的发件人/收件人/主题/正文条件<b>全部满足</b>才转发；任意匹配：<b>任一条件满足</b>即转发。条件内都是关键字包含匹配，多关键词用 | 分隔。</div>
+      <div id="fw-block-wrap" style="margin-top:12px">
+        <div class="radio-line" style="margin-bottom:4px">
+          <span>屏蔽清单组</span>
+          <span class="hint" style="margin:0">开始/结尾文本组合，可设置多个；转发正文按此删段后再截断</span>
+        </div>
+        <div id="fw-block-list"></div>
+        <div style="margin-top:10px"><button class="btn btn-ghost" id="fw-block-add" type="button">＋ 添加组合</button></div>
+      </div>
+      <div class="ru-duo">
+        <div class="ru-duo-item">
+          <div class="ru-row"><span class="ru-lab ru-lab-wide">截断字符数</span><input class="field" id="fw-show-chars" type="number" min="1" step="1" value="500"></div>
+          <div class="hint">默认 500 个字符</div>
+        </div>
+        <div class="ru-duo-item">
+          <div class="ru-row"><span class="ru-lab ru-lab-wide">有效时长（天）</span><input class="field" id="fw-valid-days" type="number" min="0" step="1" placeholder="留空 = 永久"></div>
+          <div class="hint">默认永久（留空或 0）；填天数则到期自动失效</div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <label class="foot-status"><input type="checkbox" id="fw-status" checked> 启用状态</label>
+      <button class="btn btn-ghost" onclick="closeMask('mask-fw')">取消</button>
+      <button class="btn btn-primary" id="fw-modal-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- TGBot 设置 弹窗（支持配置多个 Bot） -->
+<div class="mask" id="mask-fw-bots">
+  <div class="modal">
+    <button class="modal-close" title="关闭" onclick="closeMask('mask-fw-bots')">×</button>
+    <h3 id="fwb-modal-title">TGBot 设置（支持配置多个 Bot）</h3>
+    <div class="modal-body">
+      <div class="ru-row"><span class="ru-lab">名称</span><input class="field" id="fwb-name" placeholder="Bot 名称（必填，不可重名，如 主力Bot）" autocomplete="off"></div>
+      <div class="ru-row"><span class="ru-lab">Token</span><input class="field" id="fwb-token" type="password" data-secret placeholder="Bot Token（123456789:AAF… 格式，向 @BotFather 发送 /newbot 获取）" autocomplete="off"></div>
+      <div class="ru-row"><span class="ru-lab">用户名</span><input class="field" id="fwb-username" placeholder="Bot 用户名（可留空，保存时自动获取）" autocomplete="off"></div>
+      <div class="hint">Token 仅保存在本站数据库，接口只返回掩码；编辑时留空 = 不修改 Token。保存时会调用 Telegram getMe 校验 Token 并自动带回 Bot 用户名。</div>
+      <div style="display:flex;gap:10px;margin-top:10px">
+        <button class="btn btn-primary" id="fwb-save">保存 Bot</button>
+        <button class="btn btn-ghost" id="fwb-cancel" style="display:none">取消编辑</button>
+      </div>
+      <table class="fwb-table" style="margin-top:14px">
+        <thead>
+          <tr><th>名称</th><th>Bot 用户名</th><th>Token</th><th class="col-c">状态</th><th class="col-r">操作</th></tr>
+        </thead>
+        <tbody id="fwb-tbody"></tbody>
+      </table>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeMask('mask-fw-bots')">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 转发 批量导出 弹窗 -->
+<div class="mask" id="mask-fw-exp">
+  <div class="modal" style="width:440px">
+    <button class="modal-close" title="关闭" onclick="closeMask('mask-fw-exp')">×</button>
+    <h3>批量导出转发配置</h3>
+    <div class="modal-body">
+      <div class="radio-line" id="fwexp-sep-row">
+        <span>分隔符</span>
+        <label><input type="radio" name="fwexp-sep" value="tab" checked> Tab</label>
+        <label><input type="radio" name="fwexp-sep" value="comma"> 逗号 ,</label>
+        <label><input type="radio" name="fwexp-sep" value="semicolon"> 分号 ;</label>
+        <label><input type="radio" name="fwexp-sep" value="custom"> 自定义</label>
+      </div>
+      <input class="field" id="fwexp-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
+      <div class="hint">导出文本每行一条配置（共 14 列）：类型、TG类型、邮箱/TG标识、TGBot名称、规则名称、发件人、收件人、主题、正文、匹配方式、屏蔽清单、截断字符数、有效时长(天)、启用状态（按所选分隔符分隔）。空字段导出为 <b>-</b>；屏蔽清单为 JSON，如 <b>[{"start":"a","end":"b"}]</b>；TGBot 名称多个用 <b>|</b> 分隔。导出文件可到「导入」原样回导，<b>建议分隔符不要选 |</b>。</div>
+      <div class="hint" id="fwexp-count"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeMask('mask-fw-exp')">取消</button>
+      <button class="btn btn-primary" id="fwexp-run">导出</button>
+    </div>
+  </div>
+</div>
+
+<!-- 转发 导入 弹窗 -->
+<div class="mask" id="mask-fw-imp">
+  <div class="modal">
+    <button class="modal-close" title="关闭" onclick="closeMask('mask-fw-imp')">×</button>
+    <h3>导入转发配置</h3>
+    <div class="modal-body">
+      <div class="radio-line" id="fwimp-sep-row">
+        <span>分隔符</span>
+        <label><input type="radio" name="fwimp-sep" value="tab" checked> Tab</label>
+        <label><input type="radio" name="fwimp-sep" value="comma"> 逗号 ,</label>
+        <label><input type="radio" name="fwimp-sep" value="semicolon"> 分号 ;</label>
+        <label><input type="radio" name="fwimp-sep" value="custom"> 自定义</label>
+      </div>
+      <input class="field" id="fwimp-custom" placeholder="自定义分隔符（选「自定义」时填写）" style="display:none">
+      <textarea class="ta" id="fwimp-text" rows="8" placeholder="每行一条配置，字段用所选分隔符分隔：
+类型<TG类型><邮箱/TG标识><TGBot名称><规则名称><发件人><收件人><主题><正文><匹配方式><屏蔽清单><截断字符数><有效时长(天)><启用状态
+类型填 邮箱 或 TG；TG类型填 个人账号/群组/频道（邮箱行写 -）；TGBot 名称多个用 | 分隔
+匹配方式填 全部匹配 或 任意匹配；空字段写 - 或留空
+示例（Tab 分隔）：
+邮箱⇥-⇥you@example.com⇥-⇥注册确认⇥noreply@example.com⇥-⇥订单⇥激活|验证⇥全部匹配⇥-⇥500⇥0⇥启用"></textarea>
+      <div class="hint">格式与「导出」一致（14 列），可原样回导。有效时长 0 或 - = 永久；启用状态填 启用/停用。<b>邮箱目标必须已通过邮箱验证</b>（验证过的邮箱可直接导入）；TGBot 名称需先在「TGBot 设置」里配置；与已有配置完全相同的行会跳过。</div>
+      <div style="display:flex;gap:10px;align-items:center;margin:10px 0">
+        <button class="btn btn-ghost" id="fwimp-file-btn" type="button">📄 导入文件</button>
+        <input type="file" id="fwimp-file" accept=".txt,.csv" style="display:none">
+        <span class="hint" id="fwimp-file-name" style="margin:0"></span>
+      </div>
+      <div id="fwimp-result"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeMask('mask-fw-imp')">取消</button>
+      <button class="btn btn-primary" id="fwimp-run">导入</button>
+    </div>
+  </div>
+</div>
+
 <!-- 规则 批量导出 弹窗 -->
 <div class="mask" id="mask-rexp">
   <div class="modal" style="width:440px">
@@ -859,7 +1072,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.c16ab780.js"></script>
+<script src="/assets/admin.2a6e4f50.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){
@@ -892,7 +1105,7 @@ function toggleSidebar(){
   } catch (e) {}
   var TITLES = {
     dashboard: '数据仪表盘', mailboxes: '全部邮箱', emails: '全部邮件',
-    rules: '规则管理', domains: '域名管理', settings: '系统设置'
+    rules: '规则管理', forward: '转发设置', domains: '域名管理', settings: '系统设置'
   };
   function syncTitle(){
     var el = document.getElementById('page-title');

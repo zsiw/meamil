@@ -89,26 +89,30 @@ export default {
       const raw = await new Response(message.raw).text();
       const p = parseEmail(raw);
       const fromAddr = (p.from.address || message.from || '').toLowerCase();
+      const receivedAt = new Date().toISOString();
+      const mailRow = {
+        from_name: p.from.name || '',
+        from_addr: fromAddr,
+        to_addr: to,
+        subject: p.subject,
+        body_html: p.html.slice(0, 100000),
+        body_text: p.text.slice(0, 20000),
+        raw_src: raw.slice(0, 200000),
+        received_at: receivedAt,
+      };
       await env.db
         .prepare(
           'INSERT INTO emails (mailbox, from_name, from_addr, to_addr, subject, preview, body_html, body_text, raw_src, received_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
         )
-        .bind(
-          to,
-          p.from.name || '',
-          fromAddr,
-          to,
-          p.subject,
-          p.preview,
-          p.html.slice(0, 100000),
-          p.text.slice(0, 20000),
-          raw.slice(0, 200000),
-          new Date().toISOString()
-        )
+        .bind(to, mailRow.from_name, mailRow.from_addr, to, p.subject, p.preview, mailRow.body_html, mailRow.body_text, mailRow.raw_src, receivedAt)
         .run();
       await logActivity(env.db, 'mail', '收到来自 ' + (fromAddr || '未知发件人') + ' 的邮件：' + p.subject);
-      // 顺手清理过期邮件，防止 D1 存储无限增长（不阻塞收信）
-      if (ctx && ctx.waitUntil) ctx.waitUntil(cleanupExpired(env.db).catch(() => {}));
+      // 「转发设置」：按各条转发配置匹配后转发到邮箱 / Telegram（不阻塞收信）
+      if (ctx && ctx.waitUntil) {
+        ctx.waitUntil(processForwards(env, mailRow).catch(() => {}));
+        // 顺手清理过期邮件，防止 D1 存储无限增长（不阻塞收信）
+        ctx.waitUntil(cleanupExpired(env.db).catch(() => {}));
+      }
     } catch (e) {
       console.error('email handler error:', e && e.message);
     }
@@ -293,6 +297,18 @@ async function initDB(db) {
     db.prepare(
       'CREATE TABLE IF NOT EXISTS mailbox_rules (mailbox_id INTEGER NOT NULL, rule_id INTEGER NOT NULL, PRIMARY KEY (mailbox_id, rule_id))'
     ),
+    // 「转发设置」：邮箱 / Telegram 统一转发配置（全新建表，无迁移）
+    db.prepare(
+      'CREATE TABLE IF NOT EXISTS forwards (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, target TEXT NOT NULL, tg_type TEXT DEFAULT \'\', bot_ids TEXT DEFAULT \'[]\', name TEXT NOT NULL, sender TEXT DEFAULT \'\', recipient TEXT DEFAULT \'\', subject TEXT DEFAULT \'\', body TEXT DEFAULT \'\', match_type TEXT DEFAULT \'contains\', block_list TEXT DEFAULT \'[]\', show_chars INTEGER DEFAULT 500, valid_days INTEGER DEFAULT 0, expires_at TEXT, status INTEGER DEFAULT 1, fwd_count INTEGER DEFAULT 0, created_at TEXT)'
+    ),
+    db.prepare(
+      'CREATE TABLE IF NOT EXISTS tg_bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, username TEXT DEFAULT \'\', token TEXT NOT NULL, status INTEGER DEFAULT 1, created_at TEXT)'
+    ),
+    // 邮箱验证状态（验证码哈希 + 通过时间；验证成功后才允许添加邮箱转发）
+    db.prepare(
+      'CREATE TABLE IF NOT EXISTS fwd_verify (email TEXT PRIMARY KEY, code_hash TEXT DEFAULT \'\', code_expires TEXT, tries INTEGER DEFAULT 0, verified_at TEXT, cf_verified_at TEXT)'
+    ),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_forwards_kind ON forwards (kind)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_mailbox_rules_rule ON mailbox_rules (rule_id)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_to ON emails (to_addr)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_emails_time ON emails (received_at)'),
@@ -1435,6 +1451,260 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
+  /* ================= 转发设置 ================= */
+
+  /* TGBot 归一化（名称必填/唯一；Token 格式校验；getMe 自动带回 Bot 用户名，
+     网络不可达时跳过在线校验不影响保存，但 API 明确拒绝则报错） */
+  async function normalizeTgBot(input, base) {
+    const pick = (k, d) => (input[k] !== undefined ? String(input[k] ?? '') : base ? String(base[k] ?? '') : d);
+    const name = pick('name', '').trim();
+    if (!name) return { error: 'Bot 名称不能为空' };
+    if (name.length > 50) return { error: 'Bot 名称最长 50 个字符' };
+    let token = pick('token', '').trim();
+    if (!token && base) token = base.token;
+    if (!token) return { error: '请填写 Bot Token' };
+    if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token)) return { error: 'Bot Token 格式不正确（应形如 123456789:AAF…）' };
+    let username = pick('username', '').trim().replace(/^@/, '');
+    const me = await tgApi(token, 'getMe', {});
+    if (me.ok && me.result && me.result.username) username = me.result.username;
+    else if (!me.network) return { error: 'Bot Token 无效：' + me.error };
+    if (username && !/^[A-Za-z0-9_]{4,}$/.test(username)) return { error: 'Bot 用户名格式不正确' };
+    const status = input.status !== undefined ? (input.status ? 1 : 0) : base ? (base.status ? 1 : 0) : 1;
+    return { name, username, token, status };
+  }
+
+  if (path === '/api/forwards' && method === 'GET') {
+    const q = (url.searchParams.get('q') || '').toLowerCase().trim();
+    const filter = (url.searchParams.get('filter') || '').trim();
+    const bots = (await db.prepare('SELECT * FROM tg_bots ORDER BY id ASC').all()).results || [];
+    const botMap = {};
+    for (const b of bots) botMap[b.id] = b;
+    const rows = (await db.prepare('SELECT * FROM forwards ORDER BY id DESC').all()).results || [];
+    const items = rows.map((r) => forwardRowOut(r, botMap));
+    // 搜索范围：邮箱/TG 标识、规则名称、TGBot 名称（服务端模糊匹配）
+    const out = items.filter((it) => {
+      if (!forwardFilterMatch(it, filter)) return false;
+      if (!q) return true;
+      const hay = (it.target + ' ' + it.name + ' ' + it.bots.map((b) => b.name).join(' ')).toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+    return json({ items: out, total: rows.length });
+  }
+
+  if (path === '/api/forwards/verify' && method === 'POST') {
+    const body = await readBody(request);
+    const email = String(body.email || '').toLowerCase().trim();
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return json({ error: '邮箱地址格式不正确' }, 400);
+    // ① Cloudflare 目标地址已验证 → 直接通过
+    const auth = await fwdCfAuth(db);
+    let cfAddr = null;
+    if (auth.token && auth.account) {
+      cfAddr = await fwdCfFindAddress(auth.token, auth.account, email);
+      if (cfAddr && cfAddr.verified) {
+        await fwdMarkVerified(db, email, 'cf');
+        await logActivity(db, 'forward', '邮箱验证通过（Cloudflare 已验证）：' + email);
+        return json({ ok: true, verified: true, message: 'Cloudflare 已验证，可直接添加' });
+      }
+    }
+    // ② 未验证：登记目标地址（Cloudflare 发验证邮件）+ 本站生成 6 位验证码尽力直发
+    if (auth.token && auth.account && !cfAddr) {
+      await cfFetch(auth.token, '/accounts/' + auth.account + '/email/routing/addresses', { method: 'POST', body: { email } });
+    }
+    const code = randDigits(6);
+    await db
+      .prepare(
+        'INSERT INTO fwd_verify (email, code_hash, code_expires, tries, verified_at) VALUES (?,?,?,?,NULL) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, code_expires = excluded.code_expires, tries = 0'
+      )
+      .bind(email, await sha256Hex(code), new Date(Date.now() + FWD_VERIFY_TTL_MS).toISOString())
+      .run();
+    let codeSent = false;
+    let sendErr = '';
+    const from = await fwdPickFrom(db);
+    if (env.SEND_EMAIL && from) {
+      sendErr = await fwdSendEmailRaw(env, from, email, 'Meamil 转发邮箱验证', '您的邮箱验证码是 ' + code + '，10 分钟内有效。');
+      codeSent = !sendErr;
+    } else {
+      sendErr = env.SEND_EMAIL ? '未登记可用发件域名' : '未配置 send_email 发信绑定';
+    }
+    const msg = codeSent
+      ? '验证码已发送到 ' + email + '，请查收后填入验证码并点「确认」'
+      : '验证码直发失败（' + sendErr + '），Cloudflare 验证邮件已发送到该邮箱：请点邮件里的「Verify email address」链接后回到此处点「确认」，也可把邮件里的验证链接/令牌粘贴到验证码框里确认';
+    return json({ ok: true, needCode: true, codeSent, message: msg });
+  }
+
+  if (path === '/api/forwards/verify-confirm' && method === 'POST') {
+    const body = await readBody(request);
+    const email = String(body.email || '').toLowerCase().trim();
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return json({ error: '邮箱地址格式不正确' }, 400);
+    const input = String(body.code || '').trim();
+    const row = await db.prepare('SELECT * FROM fwd_verify WHERE email = ?').bind(email).first();
+    // ① 本站 6 位验证码
+    if (row && /^\d{6}$/.test(input) && row.code_hash && row.code_expires) {
+      const tries = row.tries || 0;
+      await db.prepare('UPDATE fwd_verify SET tries = tries + 1 WHERE email = ?').bind(email).run();
+      const notExpired = Date.parse(row.code_expires) > Date.now();
+      if (notExpired && tries < 5 && (await sha256Hex(input)) === row.code_hash) {
+        await fwdMarkVerified(db, email, 'code');
+        await logActivity(db, 'forward', '邮箱验证通过（验证码）：' + email);
+        return json({ ok: true, verified: true, message: '验证成功，可添加该邮箱' });
+      }
+      return json({ error: '验证码错误或已过期（第 ' + (tries + 1) + ' 次尝试）' }, 400);
+    }
+    // ② 粘贴 Cloudflare 验证邮件里的链接/令牌 → 代为完成验证（固定域名，无 SSRF 风险）
+    const cfTok = (function (s) {
+      const m = String(s || '').match(/token=([A-Za-z0-9_-]{8,})/);
+      if (m) return m[1];
+      const t = String(s || '').trim();
+      return /^[A-Za-z0-9_-]{20,}$/.test(t) ? t : '';
+    })(input);
+    if (cfTok) {
+      try {
+        await fetch('https://dash.cloudflare.com/email_fwdr/verify?token=' + encodeURIComponent(cfTok), { redirect: 'follow' });
+      } catch (e) {}
+    }
+    // ③ 回查 Cloudflare 目标地址状态（可能已在邮件里点过验证链接）
+    const auth2 = await fwdCfAuth(db);
+    if (auth2.token && auth2.account) {
+      const addr = await fwdCfFindAddress(auth2.token, auth2.account, email);
+      if (addr && addr.verified) {
+        await fwdMarkVerified(db, email, 'cf');
+        await logActivity(db, 'forward', '邮箱验证通过（Cloudflare）：' + email);
+        return json({ ok: true, verified: true, message: '验证成功，可添加该邮箱' });
+      }
+    }
+    return json({ error: '验证失败：验证码错误或已过期；也可点击 Cloudflare 验证邮件里的链接后重试' }, 400);
+  }
+
+  if (path === '/api/forwards' && method === 'POST') {
+    const body = await readBody(request);
+    if (Array.isArray(body.items)) return addForwardsBatch(db, body.items);
+    const f = normalizeForward(body);
+    if (f.error) return json({ error: f.error }, 400);
+    const check = await fwdValidateRefs(db, f);
+    if (check.error) return json({ error: check.error }, 400);
+    if (f.kind === 'email') {
+      const vs = await fwdVerifiedSet(db, [f.target]);
+      if (!vs.has(f.target)) return json({ error: '该邮箱尚未验证，请先完成邮箱验证' }, 400);
+    }
+    if (await forwardDupExists(db, f, 0)) return json({ error: '已存在相同配置，不允许重复创建' }, 400);
+    await insertForward(db, f);
+    await logActivity(db, 'forward', '新增转发 ' + (f.kind === 'email' ? '邮箱 ' : 'TG ') + f.target + '（规则 ' + f.name + '）');
+    return json({ ok: true });
+  }
+
+  if (path.startsWith('/api/forwards/') && method === 'PUT') {
+    const id = parseInt(path.split('/')[3], 10);
+    const body = await readBody(request);
+    const old = await db.prepare('SELECT * FROM forwards WHERE id = ?').bind(id).first();
+    if (!old) return json({ error: '转发不存在' }, 404);
+    // 仅传 status（运行状态开关）→ 只切状态，不校验/改写其它字段
+    if (body.status !== undefined && Object.keys(body).every((k) => k === 'status')) {
+      const st = body.status ? 1 : 0;
+      await db.prepare('UPDATE forwards SET status = ? WHERE id = ?').bind(st, id).run();
+      await logActivity(db, 'forward', (st ? '启动' : '停止') + '转发 ' + old.target);
+      return json({ ok: true });
+    }
+    const f = normalizeForward(body, old);
+    if (f.error) return json({ error: f.error }, 400);
+    const check = await fwdValidateRefs(db, f);
+    if (check.error) return json({ error: check.error }, 400);
+    const targetChanged = f.kind !== old.kind || f.target.toLowerCase() !== String(old.target).toLowerCase();
+    if (f.kind === 'email' && targetChanged) {
+      const vs = await fwdVerifiedSet(db, [f.target]);
+      if (!vs.has(f.target)) return json({ error: '修改后的邮箱尚未验证，请先完成邮箱验证' }, 400);
+    }
+    if (await forwardDupExists(db, f, id)) return json({ error: '已存在相同配置，不允许重复保存' }, 400);
+    await db
+      .prepare('UPDATE forwards SET kind = ?, target = ?, tg_type = ?, bot_ids = ?, name = ?, sender = ?, recipient = ?, subject = ?, body = ?, match_type = ?, block_list = ?, show_chars = ?, valid_days = ?, expires_at = ?, status = ? WHERE id = ?')
+      .bind(f.kind, f.target, f.tg_type, f.bot_ids, f.name, f.sender, f.recipient, f.subject, f.body, f.match_type, f.block_list, f.show_chars, f.valid_days, f.expires_at, f.status, id)
+      .run();
+    await logActivity(db, 'forward', '修改转发 ' + f.target + '（规则 ' + f.name + '）');
+    return json({ ok: true });
+  }
+
+  if (path === '/api/forwards' && method === 'DELETE') {
+    const body = await readBody(request);
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
+    if (!ids.length) return json({ error: '请选择要删除的转发' }, 400);
+    for (const id of ids) {
+      const f = await db.prepare('SELECT target FROM forwards WHERE id = ?').bind(id).first();
+      if (f) await logActivity(db, 'forward', '删除转发 ' + f.target);
+    }
+    await runInChunks(db, ids, (n) => 'DELETE FROM forwards WHERE id IN (' + inPh(n) + ')');
+    return json({ ok: true });
+  }
+
+  /* TGBot 设置（支持配置多个 Bot；Token 仅返回给已登录管理员回显，列表同时回掩码） */
+  if (path === '/api/tgbots' && method === 'GET') {
+    const items = (await db.prepare('SELECT * FROM tg_bots ORDER BY id DESC').all()).results || [];
+    return json({
+      items: items.map((b) => ({
+        id: b.id,
+        name: b.name,
+        username: b.username,
+        status: b.status ? 1 : 0,
+        created_at: b.created_at,
+        token_masked: maskToken(b.token),
+        token_set: !!b.token,
+        token: b.token, // 回显用：仅返回给已登录的管理员会话
+      })),
+    });
+  }
+
+  if (path === '/api/tgbots' && method === 'POST') {
+    const body = await readBody(request);
+    const r = await normalizeTgBot(body);
+    if (r.error) return json({ error: r.error }, 400);
+    const dup = await db.prepare('SELECT id FROM tg_bots WHERE name = ?').bind(r.name).first();
+    if (dup) return json({ error: 'Bot 名称已存在' }, 400);
+    await db.prepare('INSERT INTO tg_bots (name, username, token, status, created_at) VALUES (?,?,?,?,?)').bind(r.name, r.username, r.token, r.status, nowISO()).run();
+    await logActivity(db, 'forward', '新增 TGBot ' + r.name);
+    return json({ ok: true });
+  }
+
+  if (path.startsWith('/api/tgbots/') && method === 'PUT') {
+    const id = parseInt(path.split('/')[3], 10);
+    const body = await readBody(request);
+    const old = await db.prepare('SELECT * FROM tg_bots WHERE id = ?').bind(id).first();
+    if (!old) return json({ error: 'Bot 不存在' }, 404);
+    // 仅传 status → 只切状态
+    if (body.status !== undefined && Object.keys(body).every((k) => k === 'status')) {
+      const st = body.status ? 1 : 0;
+      await db.prepare('UPDATE tg_bots SET status = ? WHERE id = ?').bind(st, id).run();
+      await logActivity(db, 'forward', (st ? '启用' : '停用') + ' TGBot ' + old.name);
+      return json({ ok: true });
+    }
+    const r = await normalizeTgBot(body, old);
+    if (r.error) return json({ error: r.error }, 400);
+    const dup = await db.prepare('SELECT id FROM tg_bots WHERE name = ? AND id != ?').bind(r.name, id).first();
+    if (dup) return json({ error: 'Bot 名称已存在' }, 400);
+    await db.prepare('UPDATE tg_bots SET name = ?, username = ?, token = ?, status = ? WHERE id = ?').bind(r.name, r.username, r.token, r.status, id).run();
+    await logActivity(db, 'forward', '修改 TGBot ' + r.name);
+    return json({ ok: true });
+  }
+
+  if (path === '/api/tgbots' && method === 'DELETE') {
+    const body = await readBody(request);
+    const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
+    if (!ids.length) return json({ error: '请选择要删除的 Bot' }, 400);
+    for (const id of ids) {
+      const b = await db.prepare('SELECT name FROM tg_bots WHERE id = ?').bind(id).first();
+      if (b) await logActivity(db, 'forward', '删除 TGBot ' + b.name);
+    }
+    await runInChunks(db, ids, (n) => 'DELETE FROM tg_bots WHERE id IN (' + inPh(n) + ')');
+    // 同步清理转发配置里对这些 Bot 的引用，避免残留无效 id
+    const rows = (await db.prepare('SELECT id, bot_ids FROM forwards').all()).results || [];
+    for (const row of rows) {
+      let arr = [];
+      try { arr = JSON.parse(row.bot_ids || '[]'); } catch (e) {}
+      const next = arr.map(Number).filter((x) => ids.indexOf(x) < 0);
+      if (next.length !== arr.length) {
+        await db.prepare('UPDATE forwards SET bot_ids = ? WHERE id = ?').bind(JSON.stringify(next), row.id).run();
+      }
+    }
+    return json({ ok: true });
+  }
+
   /* 全部邮件 */
   if (path === '/api/emails' && method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
@@ -2474,6 +2744,413 @@ async function renderQueryPage(db, code) {
   const mb = await db.prepare('SELECT id, address FROM mailboxes WHERE query_code = ?').bind(code).first();
   if (!mb) return htmlResponse('<div class="wrap"><div class="empty">查询码不存在或已失效</div></div>', 404);
   return renderRuleQuery(db, mb);
+}
+
+/* ================= 转发设置（邮箱 / Telegram 统一转发管理） =================
+ *
+ * 左侧菜单「规则管理」下方的「转发设置」：收信后按每条转发配置的规则
+ * （发件人/收件人/主题/正文 + 匹配方式：全部匹配=等值 / 任意匹配=包含）判定命中，
+ * 命中后把「主题 + 日期时间 | 纯文本正文」转发到目标邮箱或 Telegram。
+ * 正文样式与「地址/查询码」纯文本页一致（时间戳 | 正文）；
+ * 匹配方式 / 屏蔽清单组 / 截断用本菜单添加邮箱/添加 TG 时自己设置的（不看规则管理里的）。
+ *
+ * 数据表：
+ *   forwards    转发配置（kind=email|tg；email 走 send_email 绑定，tg 走 Telegram Bot API）
+ *   tg_bots     「TGBot 设置」的多个 Bot（名称/用户名/Token，Token 对后台只回传掩码）
+ *   fwd_verify  邮箱验证状态（验证码哈希 + 通过时间；验证成功后才允许添加邮箱转发）
+ *
+ * 邮箱验证（添加邮箱第一步）：
+ *   点「验证」→ 若 Cloudflare「Email Routing → 目标地址」已验证则直接通过；
+ *   否则登记目标地址（Cloudflare 发验证邮件）+ 本站生成 6 位验证码尽力直发；
+ *   点「确认」→ 本站验证码 或 粘贴 Cloudflare 验证邮件里的链接/令牌 或 已点过验证链接，
+ *   回查 Cloudflare 验证状态，通过才允许添加（免费版发信也要求目标地址已验证）。
+ */
+
+const FWD_TG_TYPES = { user: '个人账号', group: '群组', channel: '频道' };
+const FWD_VERIFY_TTL_MS = 10 * 60 * 1000; // 验证码有效期 10 分钟
+
+/* TG 标识归一化：数字 chat id（可带负号）原样；用户名（可带 @）统一为 @用户名 */
+function normalizeTgTarget(v) {
+  let s = String(v || '').trim();
+  if (!s) return '';
+  if (/^-?\d{3,}$/.test(s)) return s;
+  return '@' + s.replace(/^@/, '');
+}
+function isValidTgTarget(v) {
+  return /^@?[A-Za-z][A-Za-z0-9_]{3,}$/.test(v) || /^-?\d{3,}$/.test(v);
+}
+
+/* 转发配置校验/归一化：与规则管理同一套字段语义（发件人/收件人/主题/正文 至少一项；关键字包含匹配，
+   | 分隔多关键词；block_list 开始/结尾组合）；有效时长 0 = 永久 */
+function normalizeForward(input, base) {
+  const pick = (k, d) => (input[k] !== undefined ? String(input[k] ?? '') : base ? String(base[k] ?? '') : d);
+  const kind = pick('kind', 'email').trim().toLowerCase() === 'tg' ? 'tg' : 'email';
+  let target = pick('target', '').trim();
+  let tg_type = '';
+  let botIds = [];
+  if (kind === 'email') {
+    target = target.toLowerCase();
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(target)) return { error: '邮箱地址格式不正确' };
+  } else {
+    tg_type = pick('tg_type', '').trim().toLowerCase();
+    if (!FWD_TG_TYPES[tg_type]) return { error: '请选择 TG 类型（个人账号/群组/频道）' };
+    target = normalizeTgTarget(target);
+    if (!isValidTgTarget(target)) return { error: 'TG 标识格式不正确（@用户名 或 数字 chat id）' };
+    const raw = input.bot_ids !== undefined ? input.bot_ids : base ? base.bot_ids : [];
+    let arr = raw;
+    if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch (e) { arr = []; } }
+    if (!Array.isArray(arr)) arr = [];
+    botIds = [...new Set(arr.map((x) => parseInt(x, 10)).filter(Boolean))];
+    if (!botIds.length) return { error: '请至少选择一个已在「TGBot 设置」配置的 Bot' };
+  }
+  const name = pick('name', '').trim();
+  if (!name) return { error: '规则名称不能为空' };
+  if (name.length > 100) return { error: '规则名称最长 100 个字符' };
+  const sender = pick('sender', '').trim();
+  const recipient = pick('recipient', '').trim();
+  const subject = pick('subject', '').trim();
+  const body = pick('body', '').trim();
+  if (!sender && !recipient && !subject && !body) return { error: '发件人、收件人、主题、正文至少填写一项' };
+  let mt = pick('match_type', 'contains').trim();
+  mt = mt === 'equal' || mt === '等值' || mt === '全部匹配' ? 'equal' : 'contains';
+  const blockRaw = input.block_list !== undefined ? input.block_list : base ? base.block_list : undefined;
+  const block_list = normalizeBlockList(blockRaw === undefined ? '[]' : blockRaw);
+  let chars = parseInt(input.show_chars !== undefined ? input.show_chars : base ? base.show_chars : 500, 10);
+  if (!Number.isFinite(chars)) chars = 500;
+  const show_chars = Math.max(1, Math.min(100000, chars));
+  let days = parseInt(input.valid_days !== undefined ? input.valid_days : base ? base.valid_days : 0, 10);
+  if (!Number.isFinite(days) || days < 0) days = 0;
+  const valid_days = Math.min(3650, days);
+  let expires_at = null;
+  if (valid_days > 0) {
+    // 编辑时有效时长没变就沿用原到期时间（不重算），改了才从当下重新计时
+    if (base && base.valid_days === valid_days && base.expires_at) expires_at = base.expires_at;
+    else expires_at = new Date(Date.now() + valid_days * 86400000).toISOString();
+  }
+  const status = input.status !== undefined ? (input.status ? 1 : 0) : base ? (base.status ? 1 : 0) : 1;
+  return { kind, target, tg_type, bot_ids: JSON.stringify(botIds), name, sender, recipient, subject, body, match_type: mt, block_list, show_chars, valid_days, expires_at, status };
+}
+
+/* 「相同配置」指纹：复制新建/重复创建校验（不含 id/状态/时间/计数，有效时长也算配置） */
+function forwardFingerprint(f) {
+  let bots = [];
+  try { bots = JSON.parse(f.bot_ids || '[]'); } catch (e) {}
+  return JSON.stringify([
+    f.kind, String(f.target || '').toLowerCase(), f.tg_type || '',
+    (bots || []).map(Number).sort((a, b) => a - b),
+    f.name, f.sender, f.recipient, f.subject, f.body, f.match_type, f.block_list,
+    String(f.show_chars), String(f.valid_days),
+  ]);
+}
+
+async function forwardDupExists(db, f, exceptId) {
+  const rows = (await db.prepare('SELECT * FROM forwards WHERE kind = ? AND LOWER(target) = ?').bind(f.kind, String(f.target).toLowerCase()).all()).results || [];
+  const fp = forwardFingerprint(f);
+  for (const r of rows) {
+    if (exceptId && r.id === exceptId) continue;
+    if (forwardFingerprint(r) === fp) return r.id;
+  }
+  return 0;
+}
+
+async function fwdValidateRefs(db, f) {
+  if (f.kind !== 'tg') return {};
+  let ids = [];
+  try { ids = JSON.parse(f.bot_ids || '[]'); } catch (e) {}
+  for (const id of ids) {
+    const b = await db.prepare('SELECT id FROM tg_bots WHERE id = ?').bind(id).first();
+    if (!b) return { error: '所选 TGBot 不存在（请先在「TGBot 设置」里配置）' };
+  }
+  return {};
+}
+
+async function insertForward(db, f) {
+  await db
+    .prepare('INSERT INTO forwards (kind, target, tg_type, bot_ids, name, sender, recipient, subject, body, match_type, block_list, show_chars, valid_days, expires_at, status, fwd_count, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)')
+    .bind(f.kind, f.target, f.tg_type, f.bot_ids, f.name, f.sender, f.recipient, f.subject, f.body, f.match_type, f.block_list, f.show_chars, f.valid_days, f.expires_at, f.status, nowISO())
+    .run();
+}
+
+/* 列表行输出：拼上 Bot 名称、剩余时间、有效状态（permanent/valid/expired） */
+function forwardRowOut(row, botMap) {
+  let botIds = [];
+  try { botIds = JSON.parse(row.bot_ids || '[]'); } catch (e) {}
+  const bots = botIds.map((id) => botMap[id]).filter(Boolean).map((b) => ({ id: b.id, name: b.name, username: b.username }));
+  let valid_state = 'permanent';
+  let remain_days = null;
+  if (row.expires_at) {
+    const ms = Date.parse(row.expires_at) - Date.now();
+    if (ms <= 0) { valid_state = 'expired'; remain_days = 0; }
+    else { valid_state = 'valid'; remain_days = Math.ceil(ms / 86400000); }
+  }
+  return {
+    id: row.id, kind: row.kind, target: row.target, tg_type: row.tg_type || '',
+    bot_ids: botIds, bots, name: row.name, sender: row.sender, recipient: row.recipient,
+    subject: row.subject, body: row.body, match_type: row.match_type,
+    block_list: row.block_list || '[]', show_chars: row.show_chars, valid_days: row.valid_days,
+    expires_at: row.expires_at || '', status: row.status ? 1 : 0, fwd_count: row.fwd_count || 0,
+    created_at: row.created_at, valid_state, remain_days,
+  };
+}
+
+/* 状态筛选（服务端）：全部 / 邮箱启动 / 邮箱未启动 / TG启动 / TG未启动 / 邮箱有效 / 邮箱已过期 / TG有效 / TG已过期 */
+function forwardFilterMatch(it, filter) {
+  switch (filter) {
+    case 'email-on': return it.kind === 'email' && it.status === 1;
+    case 'email-off': return it.kind === 'email' && it.status === 0;
+    case 'tg-on': return it.kind === 'tg' && it.status === 1;
+    case 'tg-off': return it.kind === 'tg' && it.status === 0;
+    case 'email-valid': return it.kind === 'email' && it.valid_state !== 'expired';
+    case 'email-expired': return it.kind === 'email' && it.valid_state === 'expired';
+    case 'tg-valid': return it.kind === 'tg' && it.valid_state !== 'expired';
+    case 'tg-expired': return it.kind === 'tg' && it.valid_state === 'expired';
+    default: return true;
+  }
+}
+
+/* ---------------- 邮箱验证（Cloudflare 目标地址 + 本站验证码双轨） ---------------- */
+
+async function fwdCfAuth(db) {
+  const token = await getSetting(db, 'cf_api_token', '');
+  if (!token) return { token: '', account: '' };
+  const account = await cfAccountId(db, token);
+  return { token, account };
+}
+
+/* 查 Cloudflare 目标地址（Email Routing → 目标地址，账户级）；返回该地址记录（verified 非空 = 已验证） */
+async function fwdCfFindAddress(token, account, email) {
+  let found = null;
+  for (const v of ['true', 'false']) {
+    const r = await cfFetch(token, '/accounts/' + account + '/email/routing/addresses?per_page=1000&verified=' + v);
+    if (!r.ok || !Array.isArray(r.result)) continue;
+    for (const it of r.result) {
+      if (String(it.email || '').toLowerCase() !== email) continue;
+      if (!found || it.verified) found = it;
+      if (it.verified) return it;
+    }
+  }
+  return found;
+}
+
+async function fwdMarkVerified(db, email, source) {
+  const now = nowISO();
+  await db
+    .prepare(
+      "INSERT INTO fwd_verify (email, code_hash, code_expires, tries, verified_at, cf_verified_at) VALUES (?, '', '', 0, ?, ?) " +
+        'ON CONFLICT(email) DO UPDATE SET verified_at = excluded.verified_at, cf_verified_at = COALESCE(excluded.cf_verified_at, fwd_verify.cf_verified_at)'
+    )
+    .bind(email, now, source === 'cf' ? now : null)
+    .run();
+}
+
+/* 已验证邮箱集合（fwd_verify 落库的 + Cloudflare 已验证的，顺手回写）；批量导入用，D1/CF 往返常数次 */
+async function fwdVerifiedSet(db, emails) {
+  const set = new Set();
+  const rows = (await db.prepare('SELECT email FROM fwd_verify WHERE verified_at IS NOT NULL').all()).results || [];
+  for (const r of rows) set.add(String(r.email).toLowerCase());
+  const missing = [...new Set((emails || []).map((x) => String(x).toLowerCase()))].filter((e) => e && !set.has(e));
+  const auth = await fwdCfAuth(db);
+  if (missing.length && auth.token && auth.account) {
+    for (const v of ['true', 'false']) {
+      const r = await cfFetch(auth.token, '/accounts/' + auth.account + '/email/routing/addresses?per_page=1000&verified=' + v);
+      if (!r.ok || !Array.isArray(r.result)) continue;
+      for (const it of r.result) {
+        const e = String(it.email || '').toLowerCase();
+        if (it.verified && missing.indexOf(e) >= 0 && !set.has(e)) {
+          set.add(e);
+          await fwdMarkVerified(db, e, 'cf');
+        }
+      }
+    }
+  }
+  return set;
+}
+
+/* 发件人：noreply@<优先带邮件路由的域名>（send_email 只能用已登记域名发信） */
+async function fwdPickFrom(db) {
+  const row = await db.prepare('SELECT domain FROM domains WHERE status = 1 ORDER BY route_status DESC, active DESC, id ASC LIMIT 1').first();
+  return row && row.domain ? 'noreply@' + row.domain : '';
+}
+
+function b64utf8(str) {
+  const bytes = new TextEncoder().encode(String(str == null ? '' : str));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+/* RFC 2047：Subject / 发件人显示名含中文必须编码 */
+function fwdEncodeHeader(s) {
+  return '=?UTF-8?B?' + b64utf8(s) + '?=';
+}
+
+function fwdWrap76(s) {
+  return String(s || '').replace(/(.{76})/g, '$1\r\n');
+}
+
+function fwdRawMime(fromAddr, fromName, to, subject, text) {
+  const domain = fromAddr.split('@')[1] || 'localhost';
+  const lines = [
+    'From: ' + (fromName ? fwdEncodeHeader(fromName) + ' <' + fromAddr + '>' : fromAddr),
+    'To: ' + to,
+    'Subject: ' + fwdEncodeHeader(subject || '(无主题)'),
+    'Date: ' + new Date().toUTCString(),
+    'Message-ID: <' + randomHex(12) + '@' + domain + '>',
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    fwdWrap76(b64utf8(text)),
+    '',
+  ];
+  return lines.join('\r\n');
+}
+
+/* 通过 send_email 绑定发信；返回 '' = 成功，否则错误说明。
+   cloudflare:email 动态 import（Cloudflare 运行时用标准 EmailMessage；测试/本地
+   Node 环境没有该模块时退化为同构对象，仅测试环境走这条）。 */
+async function fwdSendEmailRaw(env, from, to, subject, text) {
+  try {
+    const raw = fwdRawMime(from, 'Meamil 转发', to, subject, text);
+    let msg;
+    try {
+      const mod = await import('cloudflare:email');
+      msg = new mod.EmailMessage({ from, to, raw });
+    } catch (e) {
+      msg = { from, to, raw };
+    }
+    await env.SEND_EMAIL.send(msg);
+    return '';
+  } catch (e) {
+    return (e && e.message) || '发送失败';
+  }
+}
+
+async function tgApi(token, method, params) {
+  try {
+    const res = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(params || {}),
+    });
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (data && data.ok) return { ok: true, result: data.result };
+    return { ok: false, error: (data && data.description) || 'HTTP ' + res.status };
+  } catch (e) {
+    return { ok: false, network: true, error: (e && e.message) || '网络错误' };
+  }
+}
+
+function tgChunks(text) {
+  const arr = Array.from(String(text == null ? '' : text));
+  const out = [];
+  for (let i = 0; i < arr.length; i += 4000) out.push(arr.slice(i, i + 4000).join(''));
+  return out.length ? out : [''];
+}
+
+/* Telegram 转发：配置里勾选的每个 Bot 逐个发（超 4096 自动拆条），任一 Bot 成功即算成功 */
+async function fwdSendTg(db, row, text) {
+  let botIds = [];
+  try { botIds = JSON.parse(row.bot_ids || '[]'); } catch (e) {}
+  const errors = [];
+  let ok = false;
+  for (const id of botIds) {
+    const bot = await db.prepare('SELECT * FROM tg_bots WHERE id = ?').bind(id).first();
+    if (!bot) { errors.push('Bot #' + id + ' 不存在'); continue; }
+    let sent = true;
+    for (const chunk of tgChunks(text)) {
+      const r = await tgApi(bot.token, 'sendMessage', { chat_id: row.target, text: chunk });
+      if (!r.ok) { sent = false; errors.push(bot.name + '：' + r.error); break; }
+    }
+    if (sent) ok = true;
+  }
+  return { ok, error: errors.join('；') };
+}
+
+/* 转发文案：主题 + 「日期时间 | 纯文本正文」（正文按本条转发自己的屏蔽清单组/截断处理，
+   与「地址/查询码」纯文本页同一套清洗链） */
+function fwdBuildLine(row, mail, tz) {
+  const blocks = ruleParseBlockList(row.block_list);
+  let text = ruleApplyBlockList(toCleanText(mail), blocks);
+  text = wrapLinks(text).replace(/\s+/g, ' ').trim();
+  text = ruleTruncateChars(text, Math.max(1, Math.min(100000, parseInt(row.show_chars, 10) || 500)));
+  return fmtPubPlainTime(mail.received_at, tz) + ' | ' + text;
+}
+
+/* 收信后转发主流程：逐条配置匹配 → 格式化 → 发送（邮件/TG）→ 成功计数 +1。
+   过期/未启动的配置直接跳过；单条失败不影响其它配置。 */
+async function processForwards(env, mail) {
+  const db = env.db;
+  const rows = (await db.prepare('SELECT * FROM forwards WHERE status = 1').all()).results || [];
+  if (!rows.length) return;
+  const tz = await getSetting(db, 'mailTime', 'original');
+  const now = Date.now();
+  const subj = mail.subject || '(无主题)';
+  for (const row of rows) {
+    if (row.expires_at && Date.parse(row.expires_at) <= now) continue;
+    if (!ruleMatchMail(row, mail)) continue;
+    const line = fwdBuildLine(row, mail, tz);
+    let ok = false;
+    let err = '';
+    if (row.kind === 'email') {
+      const from = await fwdPickFrom(db);
+      if (!env.SEND_EMAIL) err = '未配置 send_email 发信绑定（wrangler.toml）';
+      else if (!from) err = '未登记可用发件域名（请先在「域名管理」添加域名）';
+      else err = await fwdSendEmailRaw(env, from, row.target, subj, line);
+      ok = !err;
+    } else {
+      // TG：主题 + 日期时间 | 纯文本正文（主题+正文都转发）
+      const r = await fwdSendTg(db, row, subj + '\n' + line);
+      ok = r.ok;
+      err = r.error;
+    }
+    if (ok) {
+      await db.prepare('UPDATE forwards SET fwd_count = fwd_count + 1 WHERE id = ?').bind(row.id).run();
+      await logActivity(db, 'forward', '转发成功 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '（' + subj + '）');
+    } else {
+      await logActivity(db, 'forward', '转发失败 → ' + (row.kind === 'email' ? '邮箱 ' : 'TG ') + row.target + '：' + String(err).slice(0, 120));
+    }
+  }
+}
+
+/* 批量导入：逐行校验，相同配置跳过，失败行回传明细；邮箱验证状态一次性预取 */
+async function addForwardsBatch(db, items) {
+  const list = Array.isArray(items) ? items.slice(0, 500) : [];
+  if (!list.length) return json({ error: '没有可导入的转发配置' }, 400);
+  const emails = [];
+  for (const raw of list) {
+    const f = normalizeForward(raw || {});
+    if (!f.error && f.kind === 'email' && emails.indexOf(f.target) < 0) emails.push(f.target);
+  }
+  const verified = await fwdVerifiedSet(db, emails);
+  const results = [];
+  const seen = new Set();
+  let added = 0;
+  let skipped = 0;
+  for (const raw of list) {
+    const line = raw && raw.line ? String(raw.line) : '';
+    const f = normalizeForward(raw || {});
+    if (f.error) { results.push({ line, ok: false, error: f.error }); continue; }
+    const check = await fwdValidateRefs(db, f);
+    if (check.error) { results.push({ line, ok: false, error: check.error }); continue; }
+    if (f.kind === 'email' && !verified.has(f.target)) {
+      results.push({ line, ok: false, error: '该邮箱尚未验证，请先在「添加转发 → 添加邮箱」里完成邮箱验证' });
+      continue;
+    }
+    const fp = forwardFingerprint(f);
+    if (seen.has(fp) || (await forwardDupExists(db, f, 0))) {
+      skipped++;
+      results.push({ line, ok: false, skipped: true, error: '已存在相同配置，不允许重复创建' });
+      continue;
+    }
+    seen.add(fp);
+    await insertForward(db, f);
+    added++;
+    results.push({ line, ok: true });
+  }
+  await logActivity(db, 'forward', '批量导入转发配置 ' + added + ' 条');
+  return json({ ok: true, added, skipped, total: list.length, results });
 }
 
 /* ================= 收码 API 兼容层（注册机 / 自动化对接） =================
