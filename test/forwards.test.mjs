@@ -5,8 +5,8 @@
  *       转发配置（TG/邮箱 添加、校验、相同配置拒绝重复创建、编辑、复制语义）、
  *       邮箱验证（Cloudflare 已验证直通 / 6 位验证码 / Cloudflare 验证链接回查）、
  *       搜索（邮箱-TG、规则名称、TGBot 名称）、状态筛选（9 项）、批量导入（跳过/失败明细）、
- *       转发引擎（worker.email 收信 → 匹配 → 屏蔽清单/截断 → TG 主题+「日期时间 | 纯文本正文」、
- *                 邮箱 raw MIME 主题/正文 → fwd_count 计数 → 停用/过期不转发）。
+ *       转发引擎（worker.email 收信 → 匹配 → 屏蔽清单/截断 → TG 图标加粗三行头+「日期时间 | 正文」、
+ *                 邮箱：发件人=收件邮箱、显示名=原发件人、主题/正文保持原样 → fwd_count 计数 → 停用/过期不转发）。
  *       回归：四项匹配全空 = 转发所有邮件（旧版判「至少填写一项」→ 400）、
  *             发信失败原因写入 last_error 并随列表返回、
  *             EmailMessage 必须用 (from, to, raw) 三个位置参数构造（传对象 → 永远发不出去）、
@@ -139,7 +139,7 @@ globalThis.fetch = async (url, opts) => {
       return j({ ok: true, result: { id: 1, is_bot: true, username: 'stub_bot' } });
     }
     if (method === 'sendMessage') {
-      NET.tgSent.push({ token, chat_id: body.chat_id, text: body.text });
+      NET.tgSent.push({ token, chat_id: body.chat_id, text: body.text, parse_mode: body.parse_mode || '' });
       return j({ ok: true, result: { message_id: NET.tgSent.length } });
     }
     return j({ ok: false, description: 'unknown method' });
@@ -433,10 +433,13 @@ async function main() {
   );
   await Promise.all(waitList);
 
-  // TG：勾选的 2 个 Bot 都发送，文案 = 主题 + \n + 日期时间 | 纯文本正文（屏蔽清单删段 + 截断）
+  // TG：勾选的 2 个 Bot 都发送，文案 = 图标+主题/发件人/收件人（三行加粗头，HTML）+ 日期时间 | 正文
   eq(NET.tgSent.length, 2, 'TG 勾选的 2 个 Bot 各发一条');
   const tgText = NET.tgSent[0] ? NET.tgSent[0].text : '';
-  ok(tgText.indexOf('订单确认\n') === 0, 'TG 文案以主题开头');
+  eq(NET.tgSent[0] && NET.tgSent[0].parse_mode, 'HTML', 'TG 以 HTML parse_mode 发送');
+  ok(tgText.indexOf('📧主题：<b>订单确认</b>\n') === 0, 'TG 首行 = 📧主题：加粗原主题');
+  ok(tgText.indexOf('📤发件人：<b>x@sender.com</b>\n') > 0, 'TG 第二行 = 📤发件人：加粗发件地址');
+  ok(tgText.indexOf('📥收件人：<b>a@example.com</b>\n') > 0, 'TG 第三行 = 📥收件人：加粗收件邮箱');
   ok(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| /.test(tgText), 'TG 文案含「日期时间 | 正文」格式');
   ok(tgText.indexOf('退订START') < 0, '屏蔽清单组已删除对应段落');
   const tgBody = tgText.split(' | ').slice(1).join(' | ');
@@ -445,9 +448,11 @@ async function main() {
   // 邮箱：raw MIME 主题 = 原主题，正文 = 日期时间 | 纯文本正文（未设屏蔽清单 → 原文保留）
   eq(sent.length, 1, '邮箱转发发 1 封');
   eq(sent[0].to, 'code@example.net', '邮箱转发到目标地址');
-  ok(sent[0].from.indexOf('noreply@example.com') === 0, '发件人取已登记域名 noreply@');
-  eq(decodeRawSubject(sent[0].raw), '订单确认', '转发主题 = 原主题');
+  eq(sent[0].from, 'a@example.com', '发件人 = 收件邮箱地址本身');
+  ok(sent[0].raw.indexOf('From: =?UTF-8?B?') >= 0, '发件显示名 = 原发件人（RFC2047 编码）');
+  eq(decodeRawSubject(sent[0].raw), '订单确认', '转发主题 = 原主题（不加前缀，保持原样）');
   const mailBody = decodeRaw(sent[0].raw);
+  ok(mailBody.indexOf('收件：') < 0 && mailBody.indexOf('发件：') < 0, '转发正文不加收件/发件行（保持原样）');
   ok(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| /.test(mailBody), '转发正文 = 日期时间 | 纯文本正文');
   ok(mailBody.indexOf('退订START退订END') >= 0, '邮箱配置未设屏蔽清单 → 不删段');
 

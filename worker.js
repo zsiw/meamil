@@ -3059,10 +3059,10 @@ async function fwdEmailMessage(from, to, raw) {
   return new mod.EmailMessage(from, to, raw);
 }
 
-/* 通过 send_email 绑定发信；返回 '' = 成功，否则错误说明。 */
-async function fwdSendEmailRaw(env, from, to, subject, text) {
+/* 通过 send_email 绑定发信；返回 '' = 成功，否则错误说明。fromName 为发件显示名（空则默认） */
+async function fwdSendEmailRaw(env, from, to, subject, text, fromName) {
   try {
-    const raw = fwdRawMime(from, 'Meamil 转发', to, subject, text);
+    const raw = fwdRawMime(from, fromName || 'Meamil 转发', to, subject, text);
     await env.SEND_EMAIL.send(await fwdEmailMessage(from, to, raw));
     return '';
   } catch (e) {
@@ -3093,19 +3093,27 @@ function tgChunks(text) {
   return out.length ? out : [''];
 }
 
-/* Telegram 转发：配置里勾选的每个 Bot 逐个发（超 4096 自动拆条），任一 Bot 成功即算成功 */
-async function fwdSendTg(db, row, text) {
+/* Telegram 转发：配置里勾选的每个 Bot 逐个发（超 4096 自动拆条），任一 Bot 成功即算成功。
+   格式：📧主题：<b>主题</b> / 📤发件人：<b>发件地址</b> / 📥收件人：<b>收件邮箱</b>
+   三行加粗头（HTML parse_mode），第四行起为「日期时间 | 正文」；
+   正文转义后按 4000 字拆条，头只随第一条 */
+async function fwdSendTg(db, row, mail, subj, line) {
   let botIds = [];
   try { botIds = JSON.parse(row.bot_ids || '[]'); } catch (e) {}
   const errors = [];
   let ok = false;
   if (!botIds.length) return { ok: false, error: '未选择任何 TGBot（请在「编辑」里勾选 Bot）' };
+  let head = '📧主题：<b>' + escapeHtml(String(subj || '').slice(0, 300)) + '</b>\n';
+  if (mail.from_addr) head += '📤发件人：<b>' + escapeHtml(mail.from_addr) + '</b>\n';
+  if (mail.to_addr) head += '📥收件人：<b>' + escapeHtml(mail.to_addr) + '</b>\n';
+  const parts = tgChunks(line);
   for (const id of botIds) {
     const bot = await db.prepare('SELECT * FROM tg_bots WHERE id = ?').bind(id).first();
     if (!bot) { errors.push('Bot #' + id + ' 不存在'); continue; }
     let sent = true;
-    for (const chunk of tgChunks(text)) {
-      const r = await tgApi(bot.token, 'sendMessage', { chat_id: row.target, text: chunk });
+    for (let ci = 0; ci < parts.length; ci++) {
+      const chunkText = (ci === 0 ? head : '') + escapeHtml(parts[ci]);
+      const r = await tgApi(bot.token, 'sendMessage', { chat_id: row.target, text: chunkText, parse_mode: 'HTML' });
       if (!r.ok) { sent = false; errors.push(bot.name + '：' + r.error); break; }
     }
     if (sent) ok = true;
@@ -3144,14 +3152,17 @@ async function processForwards(env, mail) {
       let ok = false;
       let err = '';
       if (row.kind === 'email') {
-        const from = await fwdPickFrom(db);
+        // 发件地址 = 收件邮箱本身（就在已登记域名上，CF 允许），缺失时回退 noreply@已登记域名；
+        // 发件显示名 = 原发件人；主题 = 原主题、正文 = 日期时间 | 正文（均保持原样）
+        const from = mail.to_addr || (await fwdPickFrom(db));
+        const origSender = mail.from_name || mail.from_addr || '';
         if (!env.SEND_EMAIL) err = '未配置 send_email 发信绑定（wrangler.toml）';
         else if (!from) err = '未登记可用发件域名（请先在「域名管理」添加域名）';
-        else err = await fwdSendEmailRaw(env, from, row.target, subj, line);
+        else err = await fwdSendEmailRaw(env, from, row.target, subj, line, origSender);
         ok = !err;
       } else {
-        // TG：主题 + 日期时间 | 纯文本正文（主题+正文都转发）
-        const r = await fwdSendTg(db, row, subj + '\n' + line);
+        // TG：图标+主题 / 图标+发件人 / 图标+收件人（三行加粗头，HTML）+ 日期时间 | 正文
+        const r = await fwdSendTg(db, row, mail, subj, line);
         ok = r.ok;
         err = r.error;
       }
