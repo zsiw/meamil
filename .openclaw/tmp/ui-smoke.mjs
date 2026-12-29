@@ -75,6 +75,7 @@ ok(cpBtn.getAttribute('title').indexOf('复制新建') === 0, '悬浮提示保�
 const cssSrc = readFileSync('src/admin.css', 'utf8');
 const iconRule = cssSrc.match(/\.act\.icon\s*\{[^}]*\}/);
 ok(!!iconRule && /border:\s*0/.test(iconRule[0]), 'CSS：.act.icon 已去边框（border: 0）');
+ok(/height:\s*22px/.test(iconRule[0]) && /min-width:\s*22px/.test(iconRule[0]), 'CSS：图标按钮缩到 22px，比旁边 26px 胶囊按钮矮');
 
 /* ---- 规则管理：只清除「操作」列里的导出，其余导出能力保留 ---- */
 T.renderRules([
