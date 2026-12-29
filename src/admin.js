@@ -825,7 +825,7 @@ function renderRules(items){
       '<td>' + esc(ruleVal(it.body)) + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
-      '<td class="col-r"><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '">编辑</button><button class="act ru-exp" data-id="' + it.id + '" title="导出该规则">导出</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则">删除</button></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '">编辑</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则">删除</button></div></td>' +
       '</tr>';
   }
   $('ru-tbody').innerHTML = html;
@@ -861,10 +861,6 @@ function renderRules(items){
   var edits = document.querySelectorAll('#ru-tbody .ru-edit');
   for (var e2 = 0; e2 < edits.length; e2++) {
     edits[e2].addEventListener('click', function(){ openRuEdit(Number(this.getAttribute('data-id'))); });
-  }
-  var exps = document.querySelectorAll('#ru-tbody .ru-exp');
-  for (var x2 = 0; x2 < exps.length; x2++) {
-    exps[x2].addEventListener('click', function(){ openRuExportList([S.ruIndex[Number(this.getAttribute('data-id'))]].filter(Boolean), '行内导出'); });
   }
   var dels = document.querySelectorAll('#ru-tbody .ru-del');
   for (var d2 = 0; d2 < dels.length; d2++) {
@@ -1126,7 +1122,7 @@ async function deleteRules(ids){
   } catch (e) {}
 }
 
-/* ---------- 导出规则（多选导出 / 行内导出，自定分隔符，默认 Tab） ---------- */
+/* ---------- 导出规则（多选导出，自定分隔符，默认 Tab） ---------- */
 function openRuExportList(list, label){
   if (!list.length) { toast('没有可导出的规则'); return; }
   S.ruExportList = list;

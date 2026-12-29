@@ -12,7 +12,7 @@ import { JSDOM } from 'jsdom';
 const html = readFileSync('src/index.html', 'utf8');
 const js = readFileSync('src/admin.js', 'utf8');
 
-const hook = '\nwindow.__fwTest = { renderForwards: renderForwards, fwRemainTag: fwRemainTag };\n';
+const hook = '\nwindow.__fwTest = { renderForwards: renderForwards, fwRemainTag: fwRemainTag, renderRules: renderRules };\n';
 const cut = js.lastIndexOf('})();');
 if (cut < 0) throw new Error('admin.js 里找不到 IIFE 收尾');
 const patched = js.slice(0, cut) + hook + js.slice(cut);
@@ -62,6 +62,22 @@ ok(cell(1, 6).querySelector('[title]').getAttribute('title').indexOf('到期') =
 ok(rows[1].querySelector('.fw-err') !== null, '失败原因显示在行内');
 ok(rows[1].querySelector('.fw-err').textContent.indexOf('模拟发信失败') >= 0, '失败原因文本正确');
 ok(rows[0].querySelector('.fw-err') === null, '无失败原因的行不显示');
+
+/* ---- 规则管理：只清除「操作」列里的导出，其余导出能力保留 ---- */
+T.renderRules([
+  { id: 11, name: '示例规则', sender: 'a@b.com', recipient: '', subject: '', body: '激活', match_type: 'equal', status: 1, created_at: '2026-01-01T00:00:00.000Z', search_scope: 5, show_count: 1, show_mode: 'text', block_list: '[]', show_chars: 500 },
+]);
+const ruRow = window.document.querySelector('#ru-tbody tr');
+ok(!!ruRow, '规则列表能正常渲染');
+ok(ruRow.querySelectorAll('.ru-exp').length === 0, '行内「操作」列的导出按钮已移除');
+const acts = [...ruRow.querySelectorAll('.row-actions button')].map((b) => b.textContent.trim());
+ok(acts.join('/') === '编辑/删除', `行内操作只剩 编辑/删除（实际：${acts.join('/')}）`);
+ok(window.document.getElementById('ru-export') !== null, '工具栏「导出选中」按钮保留');
+ok(window.document.getElementById('mask-rexp') !== null, '「批量导出规则」弹窗保留');
+// 工具栏导出链路必须还是通的（未勾选时应弹提示，而不是报错/无反应）
+window.document.getElementById('ru-export').click();
+const tEl = window.document.getElementById('toast');
+ok(tEl.textContent.indexOf('请先勾选要导出的规则') >= 0, `工具栏导出功能仍可用（实际提示：${tEl.textContent}）`);
 
 if (errs.length) {
   console.error(`\n失败 ${errs.length} 项`);
