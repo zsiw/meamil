@@ -6,7 +6,8 @@ var S = {
   mbSortKey: 'created_at', mbSortDir: 'desc', mbSel: {}, mbIndex: {}, mbQuery: '', mbStatus: '', mbPage: 1, mbSize: 20,
   emSel: {}, emPage: 1, emTotal: 0, emQuery: '', emSortKey: 'received_at', emSortDir: 'desc', emSize: 20,
   dmItems: [], dmSel: {}, dmQuery: '', dmFilter: '', dmSortKey: 'domain', dmSortDir: 'asc', dmPage: 1, dmSize: 20,
-  cfConfigured: false, cfMasked: '', cfAccount: '', cfWorker: 'meamil', cfType: 'user', cfToken: '',
+  cfConfigured: false, cfAccount: '', cfWorker: 'meamil', cfType: 'user',
+  cfUserToken: '', cfAccountToken: '', cfUserMasked: '', cfAccountMasked: '',
   cfg: null, editingMbId: 0, viewMail: null, viewMode: 'body', mbrDomMode: 'round',
   ruSel: {}, ruIndex: {}, ruItems: [], ruQuery: '', ruPage: 1, ruSize: 20, editingRuId: 0, ruExportSep: 'tab', ruJump: 0, mbRuleOpts: [], ruAction: 'add', ruBaseline: '',
   fwSel: {}, fwIndex: {}, fwItems: [], fwQuery: '', fwFilter: '', fwPage: 1, fwSize: 20,
@@ -2277,11 +2278,7 @@ async function loadDomains(){
     var d = await api('/api/domains');
     if (seq !== dmLoadSeq) return;
     S.dmItems = d.items || [];
-    S.cfConfigured = !!(d.cf && d.cf.configured);
-    S.cfToken = (d.cf && d.cf.token) || '';
-    S.cfMasked = (d.cf && d.cf.masked) || '';
-    S.cfAccount = (d.cf && d.cf.account_id) || '';
-    S.cfWorker = (d.cf && d.cf.worker_name) || 'meamil';
+    applyCfView(d.cf);
     renderDomainTable();
   } catch (e) {}
 }
@@ -2494,55 +2491,68 @@ function setCfType(type){
 }
 
 function updateCfStatus(){
-  if (!S.cfMasked) { $('cf-status').textContent = '未配置 API Token'; return; }
-  var ty = /^cfat_/i.test(S.cfMasked) ? '账户令牌' : '用户令牌';
-  $('cf-status').textContent = '已配置' + ty + '：' + S.cfMasked + (S.cfAccount ? '　账户：' + S.cfAccount : '') + '（输入新 Token 保存即可覆盖）';
+  var um = S.cfUserMasked ? '已配置：' + S.cfUserMasked : '未配置';
+  var am = S.cfAccountMasked ? '已配置：' + S.cfAccountMasked : '未配置';
+  var cur = S.cfType === 'account' ? '账户令牌' : '用户令牌';
+  $('cf-status').textContent = '用户令牌 ' + um + '｜账户令牌 ' + am + '｜当前启用：' + cur + (S.cfAccount ? '　账户：' + S.cfAccount : '') + '（两个令牌各存各的，互不影响）';
+}
+
+/* 后端返回的 CF 设置视图 → 本地状态（两个槽位各存各的） */
+function applyCfView(cf){
+  cf = cf || {};
+  S.cfConfigured = !!cf.configured;
+  S.cfType = cf.type === 'account' ? 'account' : 'user';
+  S.cfUserToken = cf.user_token || '';
+  S.cfAccountToken = cf.account_token || '';
+  S.cfUserMasked = cf.user_masked || '';
+  S.cfAccountMasked = cf.account_masked || '';
+  S.cfAccount = cf.account_id || '';
+  S.cfWorker = cf.worker_name || 'meamil';
 }
 
 async function cfSave(){
   var t = cfTokenInput().value.trim();
   var aid = $('cf-account').value.trim();
   var wn = $('cf-worker').value.trim() || 'meamil';
-  if (!t && !S.cfConfigured) { toast('请输入 API Token'); return; }
+  if (!t && !(S.cfType === 'account' ? S.cfAccountMasked : S.cfUserMasked)) { toast('请输入 API Token'); return; }
   try {
-    var body = { cfWorkerName: wn };
+    var body = { cfWorkerName: wn, cfTokenType: S.cfType };
     // 账户 ID 留空就不提交，交给后端自动获取（与提示文案一致）
-    if (aid) body.cfAccountId = aid;
-    if (t) body.cfApiToken = t;
+    if (aid && S.cfType === 'account') body.cfAccountId = aid;
+    // 当前选中哪个类型，Token 就存进哪个槽位（各存各的）
+    if (t) { if (S.cfType === 'account') body.cfApiTokenAccount = t; else body.cfApiTokenUser = t; }
     var r = await api('/api/settings', { method: 'POST', body: body });
-    // 保存后不回填的旧做法会“存完就看不到”；改为继续回显已存 Token
-    S.cfToken = t || S.cfToken || '';
-    $('cf-token-user').value = S.cfToken;
-    $('cf-token-account').value = S.cfToken;
-    S.cfConfigured = true;
-    S.cfMasked = r.masked || S.cfMasked || '已配置';
-    S.cfAccount = (r.account_id !== undefined ? r.account_id : aid);
-    S.cfWorker = r.worker_name || wn;
-    setCfType(/^cfat_/i.test(S.cfMasked) ? 'account' : 'user');
+    applyCfView(r);
+    // 各框回显各自槽位的值
+    $('cf-token-user').value = S.cfUserToken || '';
+    $('cf-token-account').value = S.cfAccountToken || '';
+    $('cf-account').value = S.cfAccount || '';
+    setCfType(S.cfType);
     updateCfStatus();
-    toast('CF 设置已保存');
+    toast('CF 设置已保存（当前启用：' + (S.cfType === 'account' ? '账户令牌' : '用户令牌') + '）');
   } catch (e) {}
 }
 
 async function cfClear(){
-  if (!(await askConfirm({ title: '清除 CF API Token', text: '确定清除 CF API Token？', okText: '清除' }))) return;
+  var tyName = S.cfType === 'account' ? '账户令牌' : '用户令牌';
+  if (!(await askConfirm({ title: '清除 CF ' + tyName, text: '确定清除「' + tyName + '」？另一种令牌不受影响。', okText: '清除' }))) return;
   try {
-    await api('/api/settings', { method: 'POST', body: { cfApiToken: '' } });
-    S.cfConfigured = false;
-    S.cfMasked = '';
-    S.cfToken = '';
-    S.cfAccount = '';
-    $('cf-token-user').value = '';
-    $('cf-token-account').value = '';
-    $('cf-account').value = '';
+    var body = {};
+    if (S.cfType === 'account') body.cfApiTokenAccount = ''; else body.cfApiTokenUser = '';
+    var r = await api('/api/settings', { method: 'POST', body: body });
+    applyCfView(r);
+    $('cf-token-user').value = S.cfUserToken || '';
+    $('cf-token-account').value = S.cfAccountToken || '';
+    $('cf-account').value = S.cfAccount || '';
+    setCfType(S.cfType);
     updateCfStatus();
-    toast('已清除');
+    toast('已清除「' + tyName + '」');
   } catch (e) {}
 }
 
 async function cfTest(){
   try {
-    var r = await api('/api/cf/test', { method: 'POST', body: { token: cfTokenInput().value.trim() } });
+    var r = await api('/api/cf/test', { method: 'POST', body: { token: cfTokenInput().value.trim(), type: S.cfType } });
     toast('连接成功' + (r.accounts && r.accounts.length ? '：' + r.accounts.join('、') : ''));
   } catch (e) {}
 }
@@ -2735,12 +2745,8 @@ async function loadSettings(){
     $('set-apikey').value = (d.recvApi && d.recvApi.key) || '';
     updateKrLink();
     fillTelegramLogin(d.telegramLogin || {});
-    S.cfConfigured = !!(d.cf && d.cf.configured);
-    S.cfToken = (d.cf && d.cf.token) || '';
-    S.cfMasked = (d.cf && d.cf.masked) || '';
-    S.cfAccount = (d.cf && d.cf.account_id) || '';
-    S.cfWorker = (d.cf && d.cf.worker_name) || 'meamil';
-    setCfType(/^cfat_/i.test(S.cfMasked) ? 'account' : 'user');
+    applyCfView(d.cf);
+    setCfType(S.cfType);
   } catch (e) {}
 }
 
@@ -3115,10 +3121,10 @@ function bind(){
   $('dm-cf').addEventListener('click', function(){
     $('cf-account').value = S.cfAccount || '';
     $('cf-worker').value = S.cfWorker || 'meamil';
-    setCfType(/^cfat_/i.test(S.cfMasked || '') ? 'account' : 'user');
-    // 回显已存 Token（默认星号掩码，点眼睛看全）
-    $('cf-token-user').value = S.cfToken || '';
-    $('cf-token-account').value = S.cfToken || '';
+    setCfType(S.cfType === 'account' ? 'account' : 'user');
+    // 各框回显各自槽位的已存 Token（默认星号掩码，点眼睛看全）
+    $('cf-token-user').value = S.cfUserToken || '';
+    $('cf-token-account').value = S.cfAccountToken || '';
     updateCfStatus();
     openMask('mask-cf');
   });

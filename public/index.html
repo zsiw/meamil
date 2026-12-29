@@ -731,6 +731,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
       <span>令牌类型</span>
       <label><input type="radio" name="cf-type" value="user" checked> 用户令牌</label>
       <label><input type="radio" name="cf-type" value="account"> 账户令牌</label>
+      <span class="hint" style="margin:0">两种令牌各存各的，此处选择当前启用哪个</span>
     </div>
     <div class="field-group" id="cf-fields-user">
       <input class="field" id="cf-token-user" type="password" placeholder="用户 API Token" autocomplete="off">
@@ -739,13 +740,13 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
     <div class="field-group" id="cf-fields-account" style="display:none">
       <input class="field" id="cf-token-account" type="password" placeholder="账户 API Token（cfat_ 开头）" autocomplete="off">
       <input class="field" id="cf-account" placeholder="账户 ID（32 位，不填则自动获取）" autocomplete="off">
-      <div class="hint">账户令牌以 cfat_ 开头；账户 ID 在 dash.cloudflare.com 首页 URL 里那串 32 位字符，不填则自动获取。</div>
+      <div class="hint">账户令牌以 cfat_ 开头；账户 ID 在 dash.cloudflare.com 首页 URL 里那串 32 位字符，不填则自动获取（账户令牌若自动获取失败，请手动填写）。</div>
     </div>
     <input class="field" id="cf-worker" placeholder="Worker 名称（邮件路由目标，默认 meamil）" autocomplete="off">
     <div class="hint">Token 权限需包含：Zone（Zone Edit）、Zone DNS（Read）、Email Routing（Edit）、Email Routing Addresses（Read + Write，「转发设置 → 添加邮箱」验证目标邮箱用），区域选“全部区域”。<br>添加域名时自动加入免费计划并获取已分配的名称服务器；活动状态、邮件路由开关也通过该 Token 同步。</div>
     </div>
     <div class="modal-foot split">
-      <button class="btn btn-danger" id="cf-clear">清除 Token</button>
+      <button class="btn btn-danger" id="cf-clear">清除当前令牌</button>
       <div style="display:flex;gap:10px">
         <button class="btn btn-ghost" id="cf-test">测试连接</button>
         <button class="btn btn-primary" id="cf-save">保存</button>
@@ -1067,7 +1068,7 @@ user@example.com	ABC123XYZ789QWE4RT6Y	启用	注册确认
 
 <div class="toast" id="toast"></div>
 
-<script src="/assets/admin.887aaa64.js"></script>
+<script src="/assets/admin.d430c9e2.js"></script>
 <script>
 /* 主题外观辅助：顶栏标题同步 + 移动端抽屉（不改动核心 admin.js） */
 function toggleSidebar(){

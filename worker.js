@@ -470,6 +470,45 @@ function maskToken(token) {
   return token.slice(0, 6) + '******' + token.slice(-4);
 }
 
+/* CF API Token 双槽位：用户令牌 / 账户令牌各存各的（cf_api_token_user / cf_api_token_account），
+   cf_token_type 记录当前启用哪个（全新部署，无旧数据迁移） */
+const CF_TOKEN_KEYS = { user: 'cf_api_token_user', account: 'cf_api_token_account' };
+
+async function cfTokens(db) {
+  const user = await getSetting(db, CF_TOKEN_KEYS.user, '');
+  const account = await getSetting(db, CF_TOKEN_KEYS.account, '');
+  let type = await getSetting(db, 'cf_token_type', '');
+  if (type !== 'user' && type !== 'account') {
+    type = account && !user ? 'account' : 'user';
+    await setSetting(db, 'cf_token_type', type);
+  }
+  return { user, account, type };
+}
+
+/* 当前启用的 Token（所有 Cloudflare API 调用统一走这里） */
+async function cfActiveToken(db) {
+  const t = await cfTokens(db);
+  return t.type === 'account' ? t.account : t.user;
+}
+
+/* CF 设置回显视图（系统设置 / 域名管理共用）：两个槽位各自回显 */
+async function cfSettingsView(db) {
+  const t = await cfTokens(db);
+  const active = t.type === 'account' ? t.account : t.user;
+  return {
+    configured: !!active,
+    type: t.type,
+    user_token: t.user,
+    user_masked: maskToken(t.user),
+    user_configured: !!t.user,
+    account_token: t.account,
+    account_masked: maskToken(t.account),
+    account_configured: !!t.account,
+    account_id: await getSetting(db, 'cf_account_id', ''),
+    worker_name: await getSetting(db, 'cf_worker_name', 'meamil'),
+  };
+}
+
 /* 第三方账号登录：Telegram 登录配置（开启开关 + Bot 用户名/Token，用于登录签名校验）；
    密钥类字段仅返回掩码给后台回显 */
 async function telegramLoginSettings(db) {
@@ -1752,20 +1791,13 @@ async function handleApi(request, env, url) {
 
   /* 系统设置 */
   if (path === '/api/settings' && method === 'GET') {
-    const token = await getSetting(db, 'cf_api_token', '');
     return json({
       username: await getSetting(db, 'username', 'admin'),
       mailTime: await getSetting(db, 'mailTime', 'original'),
       retentionDays: await getSetting(db, 'retentionDays', '30'),
       wildcard: await getSetting(db, 'wildcard', '1'),
       captcha: await getSetting(db, 'captcha', '1'),
-      cf: {
-        configured: !!token,
-        token, // 回显用：仅返回给已登录的管理员会话
-        masked: maskToken(token),
-        account_id: await getSetting(db, 'cf_account_id', ''),
-        worker_name: await getSetting(db, 'cf_worker_name', 'meamil'),
-      },
+      cf: await cfSettingsView(db),
       recvApi: {
         enabled: (await getSetting(db, RECV_SWITCH_SETTING, '0')) === '1',
         key: await getSetting(db, RECV_KEY_SETTING, ''), // 回显用：仅返回给已登录的管理员会话
@@ -1778,7 +1810,10 @@ async function handleApi(request, env, url) {
   if (path === '/api/cf/test' && method === 'POST') {
     const body = await readBody(request);
     let token = String(body.token || '').trim();
-    if (!token) token = await getSetting(db, 'cf_api_token', '');
+    if (!token) {
+      const ts = await cfTokens(db);
+      token = body.type === 'account' ? ts.account : body.type === 'user' ? ts.user : (ts.type === 'account' ? ts.account : ts.user);
+    }
     if (!token) return json({ error: '未配置 Cloudflare API Token' }, 400);
     const v = await cfVerifyToken(token);
     if (!v.ok) return json({ error: 'Token 校验失败：' + v.error }, 400);
@@ -1789,40 +1824,74 @@ async function handleApi(request, env, url) {
 
   if (path === '/api/settings' && method === 'POST') {
     const body = await readBody(request);
-    if (body.cfApiToken !== undefined || body.cfAccountId !== undefined || body.cfWorkerName !== undefined) {
+    const cfTouched =
+      body.cfApiTokenUser !== undefined ||
+      body.cfApiTokenAccount !== undefined ||
+      body.cfTokenType !== undefined ||
+      body.cfAccountId !== undefined ||
+      body.cfWorkerName !== undefined;
+    if (cfTouched) {
+      /* 先整体校验，再落库，避免存一半 */
+      const cur = await cfTokens(db);
+      let wantType = cur.type;
+      if (body.cfTokenType !== undefined) {
+        if (body.cfTokenType !== 'user' && body.cfTokenType !== 'account') return json({ error: '令牌类型只能是 user 或 account' }, 400);
+        wantType = body.cfTokenType;
+      }
+      const userTok = body.cfApiTokenUser !== undefined ? String(body.cfApiTokenUser || '').trim() : undefined;
+      const accountTok = body.cfApiTokenAccount !== undefined ? String(body.cfApiTokenAccount || '').trim() : undefined;
+      if (userTok && /^cfat_/i.test(userTok)) return json({ error: '这是账户令牌（cfat_ 开头），请切到「账户令牌」填写' }, 400);
+      if (accountTok && !/^cfat_/i.test(accountTok)) return json({ error: '账户令牌应以 cfat_ 开头；用户令牌请切到「用户令牌」填写' }, 400);
       if (body.cfWorkerName !== undefined) {
         const w = String(body.cfWorkerName || '').trim() || 'meamil';
         if (!/^[a-z0-9_-]{1,64}$/i.test(w)) return json({ error: 'Worker 名称格式不正确' }, 400);
-        await setSetting(db, 'cf_worker_name', w);
       }
       if (body.cfAccountId !== undefined) {
         const aid = String(body.cfAccountId || '').trim();
         if (aid && !/^[a-f0-9]{8,64}$/i.test(aid)) return json({ error: '账户 ID 格式不正确' }, 400);
-        await setSetting(db, 'cf_account_id', aid);
       }
-      if (body.cfApiToken !== undefined) {
-        const t = String(body.cfApiToken || '').trim();
-        if (t === '') {
-          await setSetting(db, 'cf_api_token', '');
-          await setSetting(db, 'cf_account_id', '');
-          await logActivity(db, 'system', '已清除 Cloudflare API Token');
-          return json({ ok: true, masked: '', account_id: '', worker_name: await getSetting(db, 'cf_worker_name', 'meamil') });
-        }
-        const v = await cfVerifyToken(t);
-        if (!v.ok) return json({ error: 'API Token 无效：' + v.error }, 400);
-        await setSetting(db, 'cf_api_token', t);
-        if (body.cfAccountId === undefined) {
-          await setSetting(db, 'cf_account_id', '');
-          await cfAccountId(db, t);
-        }
-        await logActivity(db, 'system', '已保存 Cloudflare API Token（' + maskToken(t) + '）');
+      // 切换到某类型时，该类型必须有 Token（本次提交的或已存的）才能启用；
+      // 同类型下清除 Token 是允许的（清除后状态为未配置）
+      const effectiveUser = userTok !== undefined ? userTok : cur.user;
+      const effectiveAccount = accountTok !== undefined ? accountTok : cur.account;
+      if (wantType !== cur.type) {
+        if (wantType === 'user' && !effectiveUser) return json({ error: '「用户令牌」尚未填写 Token，请先填写后再启用该类型' }, 400);
+        if (wantType === 'account' && !effectiveAccount) return json({ error: '「账户令牌」尚未填写 Token，请先填写后再启用该类型' }, 400);
       }
-      return json({
-        ok: true,
-        masked: maskToken(await getSetting(db, 'cf_api_token', '')),
-        account_id: await getSetting(db, 'cf_account_id', ''),
-        worker_name: await getSetting(db, 'cf_worker_name', 'meamil'),
-      });
+      // 校验新 Token 有效性（先验证后落库）
+      if (userTok) {
+        const v = await cfVerifyToken(userTok);
+        if (!v.ok) return json({ error: '用户令牌无效：' + v.error }, 400);
+      }
+      if (accountTok) {
+        const v = await cfVerifyToken(accountTok);
+        if (!v.ok) return json({ error: '账户令牌无效：' + v.error }, 400);
+      }
+      /* ---- 校验通过，开始落库 ---- */
+      if (body.cfWorkerName !== undefined) {
+        const w = String(body.cfWorkerName || '').trim() || 'meamil';
+        await setSetting(db, 'cf_worker_name', w);
+      }
+      if (body.cfAccountId !== undefined) {
+        await setSetting(db, 'cf_account_id', String(body.cfAccountId || '').trim());
+      }
+      if (userTok !== undefined) {
+        await setSetting(db, CF_TOKEN_KEYS.user, userTok);
+        await logActivity(db, 'system', userTok ? '已保存 CF 用户令牌（' + maskToken(userTok) + '）' : '已清除 CF 用户令牌');
+      }
+      if (accountTok !== undefined) {
+        await setSetting(db, CF_TOKEN_KEYS.account, accountTok);
+        if (accountTok && body.cfAccountId === undefined) {
+          // 账户 ID 留空则自动获取（账户令牌是服务主体，拉不到时需手动填写）
+          await setSetting(db, 'cf_account_id', '');
+          await cfAccountId(db, accountTok);
+        }
+        if (!accountTok) await setSetting(db, 'cf_account_id', '');
+        await logActivity(db, 'system', accountTok ? '已保存 CF 账户令牌（' + maskToken(accountTok) + '）' : '已清除 CF 账户令牌');
+      }
+      await setSetting(db, 'cf_token_type', wantType);
+      const view = await cfSettingsView(db);
+      return json(Object.assign({ ok: true }, view));
     }
     if (body.recvApiEnabled !== undefined || body.apiKey !== undefined) {
       // 收码 API 设置模块：共用 key + 功能开关
@@ -1913,13 +1982,7 @@ async function handleApi(request, env, url) {
         cf_zone_id: it.cf_zone_id || '',
         created_at: it.created_at,
       })),
-      cf: {
-        configured: !!(await getSetting(db, 'cf_api_token', '')),
-        token: await getSetting(db, 'cf_api_token', ''), // 回显用：仅返回给已登录的管理员会话
-        masked: maskToken(await getSetting(db, 'cf_api_token', '')),
-        account_id: await getSetting(db, 'cf_account_id', ''),
-        worker_name: await getSetting(db, 'cf_worker_name', 'meamil'),
-      },
+      cf: await cfSettingsView(db),
     });
   }
 
@@ -1931,7 +1994,7 @@ async function handleApi(request, env, url) {
     list = list.map((x) => x.toLowerCase().trim()).filter(Boolean);
     if (!list.length) return json({ error: '请输入要添加的域名' }, 400);
     if (list.length > 50) return json({ error: '单次最多添加 50 个域名' }, 400);
-    const token = await getSetting(db, 'cf_api_token', '');
+    const token = await cfActiveToken(db);
     const results = [];
     for (const domain of list) {
       if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain)) {
@@ -1989,7 +2052,7 @@ async function handleApi(request, env, url) {
   }
 
   if (path === '/api/domains/sync' && method === 'POST') {
-    const token = await getSetting(db, 'cf_api_token', '');
+    const token = await cfActiveToken(db);
     if (!token) return json({ error: '请先在 CF 设置中添加 API Token' }, 400);
     const rows = (await db.prepare('SELECT * FROM domains ORDER BY id DESC').all()).results || [];
     let updated = 0;
@@ -2068,7 +2131,7 @@ async function handleApi(request, env, url) {
       // 开启时总是执行（重复开启 = 重新配置/修复规则）
       if (!(same && !on)) {
         if (on && !dom.active) return json({ error: '域名尚未活动，暂不能启用邮件路由' }, 400);
-        const token = await getSetting(db, 'cf_api_token', '');
+        const token = await cfActiveToken(db);
         if (!token) return json({ error: '请先在 CF 设置中添加 API Token' }, 400);
         if (!dom.cf_zone_id) return json({ error: '该域名未托管于 Cloudflare，无法通过 API 启停邮件路由' }, 400);
         const r = await cfSetEmailRouting(token, dom.cf_zone_id, !!on);
@@ -2110,7 +2173,7 @@ async function handleApi(request, env, url) {
     const body = await readBody(request);
     const ids = Array.isArray(body.ids) ? body.ids.map((x) => parseInt(x, 10)).filter(Boolean) : [];
     if (!ids.length) return json({ error: '没有要清除的域名' }, 400);
-    const token = await getSetting(db, 'cf_api_token', '');
+    const token = await cfActiveToken(db);
     if (!token) return json({ error: '未配置 Cloudflare API Token（请先在「CF设置」中添加，且需具备 Zone:Delete 权限）' }, 400);
     const results = [];
     let removed = 0;
@@ -2866,7 +2929,7 @@ function forwardFilterMatch(it, filter) {
 /* ---------------- 邮箱验证（Cloudflare 目标地址 + 本站验证码双轨） ---------------- */
 
 async function fwdCfAuth(db) {
-  const token = await getSetting(db, 'cf_api_token', '');
+  const token = await cfActiveToken(db);
   if (!token) return { token: '', account: '' };
   const account = await cfAccountId(db, token);
   return { token, account };

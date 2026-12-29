@@ -203,7 +203,7 @@ async function main() {
   const cookie = 'meamil_session=' + login.body.token;
   // 前置：域名（发件人 noreply@example.com）+ Cloudflare API Token（邮箱验证走 CF 目标地址）
   sqlite.prepare("INSERT INTO domains (domain, status, created_at, active, route_status) VALUES ('example.com', 1, '2026-01-01T00:00:00.000Z', 1, 1)").run();
-  sqlite.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('cf_api_token','test-token')").run();
+  sqlite.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('cf_api_token_user','test-token'),('cf_token_type','user')").run();
   sqlite.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('cf_account_id','acct123')").run();
 
   /* ================= 1. TGBot 设置 ================= */
