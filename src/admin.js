@@ -1338,7 +1338,7 @@ function renderForwards(items){
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
       '<td class="col-c">' + fwRemainTag(it) + '</td>' +
-      '<td class="col-r"><div class="row-actions"><button class="act fw-edit" data-id="' + it.id + '">编辑</button><button class="act fw-copy" data-id="' + it.id + '" title="复制新建（自动填充原配置）">📋 复制</button><button class="act danger fw-del" data-id="' + it.id + '" title="删除该转发">删除</button></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act fw-edit" data-id="' + it.id + '">编辑</button><button class="act danger fw-del" data-id="' + it.id + '" title="删除该转发">删除</button><button class="act icon fw-copy" data-id="' + it.id + '" title="复制新建（自动填充原配置）" aria-label="复制新建">📋</button></div></td>' +
       '</tr>';
   }
   $('fw-tbody').innerHTML = html;

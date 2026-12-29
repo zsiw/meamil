@@ -63,6 +63,19 @@ ok(rows[1].querySelector('.fw-err') !== null, '失败原因显示在行内');
 ok(rows[1].querySelector('.fw-err').textContent.indexOf('模拟发信失败') >= 0, '失败原因文本正确');
 ok(rows[0].querySelector('.fw-err') === null, '无失败原因的行不显示');
 
+/* ---- 转发设置：行内「复制」移到删除右边，且只留图标（去文字、去边框） ---- */
+const fwActs = [...rows[0].querySelectorAll('.row-actions button')];
+const fwLabels = fwActs.map((b) => b.textContent.trim());
+ok(fwLabels.join('/') === '编辑/删除/📋', `操作列顺序 编辑/删除/📋（实际：${fwLabels.join('/')}）`);
+const cpBtn = rows[0].querySelector('.fw-copy');
+ok(!!cpBtn, '复制按钮存在');
+ok(cpBtn.textContent.trim() === '📋', `复制按钮只剩图标（实际文本：「${cpBtn.textContent.trim()}」）`);
+ok(cpBtn.classList.contains('icon'), '复制按钮挂了 icon（无边框）样式类');
+ok(cpBtn.getAttribute('title').indexOf('复制新建') === 0, '悬浮提示保留');
+const cssSrc = readFileSync('src/admin.css', 'utf8');
+const iconRule = cssSrc.match(/\.act\.icon\s*\{[^}]*\}/);
+ok(!!iconRule && /border:\s*0/.test(iconRule[0]), 'CSS：.act.icon 已去边框（border: 0）');
+
 /* ---- 规则管理：只清除「操作」列里的导出，其余导出能力保留 ---- */
 T.renderRules([
   { id: 11, name: '示例规则', sender: 'a@b.com', recipient: '', subject: '', body: '激活', match_type: 'equal', status: 1, created_at: '2026-01-01T00:00:00.000Z', search_scope: 5, show_count: 1, show_mode: 'text', block_list: '[]', show_chars: 500 },

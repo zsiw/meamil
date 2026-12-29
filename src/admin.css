@@ -490,6 +490,11 @@ td:last-child, th:last-child { text-align: right; }
 .act .i { font-size: 12px; line-height: 1; }
 .act.danger { border-color: #ffccc7; color: #d03050; }
 .act.danger:hover { background: #fff1f0; border-color: #ffb3ad; color: #c02038; }
+/* 行内「复制」纯图标按钮：去掉文字与边框，只留图标（位于「删除」右侧） */
+.act.icon {
+  border: 0; background: transparent; padding: 0 2px; font-size: 14px; color: var(--text-3);
+}
+.act.icon:hover { color: var(--primary); background: var(--primary-weak); }
 .ns-lines { line-height: 1.7; font-size: 12px; color: var(--text-2); }
 .empty { text-align: center; color: var(--text-3); padding: 40px 0; }
 
