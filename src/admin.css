@@ -609,6 +609,8 @@ td.col-r .act { justify-content: center; }
   position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: none;
   align-items: center; justify-content: center; z-index: 50; padding: 20px;
 }
+/* 确认弹窗总是盖在其他弹窗之上（否则从弹窗里发起的确认会被源弹窗遮住） */
+#mask-confirm { z-index: 80; }
 .modal {
   position: relative; background: #fff; border-radius: 12px; width: 560px; max-width: 94vw;
   padding: 18px; max-height: 86vh; overflow: hidden;
