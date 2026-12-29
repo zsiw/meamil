@@ -8,7 +8,7 @@ var S = {
   dmItems: [], dmSel: {}, dmQuery: '', dmFilter: '', dmSortKey: 'domain', dmSortDir: 'asc', dmPage: 1, dmSize: 20,
   cfConfigured: false, cfMasked: '', cfAccount: '', cfWorker: 'meamil', cfType: 'user', cfToken: '',
   cfg: null, editingMbId: 0, viewMail: null, viewMode: 'body', mbrDomMode: 'round',
-  ruSel: {}, ruIndex: {}, ruItems: [], ruQuery: '', ruPage: 1, ruSize: 20, editingRuId: 0, ruExportSep: 'tab', ruJump: 0, mbRuleOpts: [],
+  ruSel: {}, ruIndex: {}, ruItems: [], ruQuery: '', ruPage: 1, ruSize: 20, editingRuId: 0, ruExportSep: 'tab', ruJump: 0, mbRuleOpts: [], ruAction: 'add', ruBaseline: '',
   fwSel: {}, fwIndex: {}, fwItems: [], fwQuery: '', fwFilter: '', fwPage: 1, fwSize: 20,
   editingFwId: 0, fwMode: 'add', fwBaseline: '', fwOriginalKind: '', fwOriginalTarget: '',
   fwVerify: { email: '', verified: false }, fwBots: [],
@@ -825,7 +825,7 @@ function renderRules(items){
       '<td>' + esc(ruleVal(it.body)) + '</td>' +
       '<td class="col-c"><div class="switch' + (it.status ? ' on' : '') + '" data-id="' + it.id + '" data-status="' + (it.status ? 1 : 0) + '"><div class="knob"></div></div></td>' +
       '<td class="c-time col-c">' + fmtTime(it.created_at) + '</td>' +
-      '<td class="col-r"><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '">编辑</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则">删除</button></div></td>' +
+      '<td class="col-r"><div class="row-actions"><button class="act ru-edit" data-id="' + it.id + '">编辑</button><button class="act danger ru-del" data-id="' + it.id + '" title="删除该规则">删除</button><button class="act icon ru-copy" data-id="' + it.id + '" title="复制新建（自动填充原配置）" aria-label="复制新建">📋</button></div></td>' +
       '</tr>';
   }
   $('ru-tbody').innerHTML = html;
@@ -865,6 +865,10 @@ function renderRules(items){
   var dels = document.querySelectorAll('#ru-tbody .ru-del');
   for (var d2 = 0; d2 < dels.length; d2++) {
     dels[d2].addEventListener('click', function(){ deleteRules([Number(this.getAttribute('data-id'))]); });
+  }
+  var copies = document.querySelectorAll('#ru-tbody .ru-copy');
+  for (var c2 = 0; c2 < copies.length; c2++) {
+    copies[c2].addEventListener('click', function(){ openRuCopy(Number(this.getAttribute('data-id'))); });
   }
 }
 
@@ -923,6 +927,8 @@ function updateRuShowMode(){
 
 function openRuAdd(){
   S.editingRuId = 0;
+  S.ruAction = 'add';
+  S.ruBaseline = '';
   $('ru-modal-title').textContent = '添加规则';
   $('ru-mode-row').style.display = '';
   var radios = document.querySelectorAll('input[name="ru-mode"]');
@@ -958,6 +964,8 @@ function openRuEdit(id){
   var it = S.ruIndex[id];
   if (!it) return;
   S.editingRuId = id;
+  S.ruAction = 'edit';
+  S.ruBaseline = '';
   $('ru-modal-title').textContent = '编辑规则';
   $('ru-mode-row').style.display = 'none';
   setRuMode('single');
@@ -979,6 +987,43 @@ function openRuEdit(id){
   updateRuShowMode();
   $('ru-status').checked = !!it.status;
   openMask('mask-ru');
+}
+
+/* 表单快照：「复制新建」判未修改不允许创建用（与转发设置同一套语义） */
+function ruSnapshot(){
+  var mt = document.querySelector('input[name="ru-match"]:checked');
+  var sm = document.querySelector('input[name="ru-show-mode"]:checked');
+  return JSON.stringify({
+    name: $('ru-name').value.trim(),
+    sender: $('ru-sender').value.trim(),
+    recipient: $('ru-recipient').value.trim(),
+    subject: $('ru-subject').value.trim(),
+    body: $('ru-body').value.trim(),
+    match: mt ? mt.value : 'equal',
+    status: $('ru-status').checked ? 1 : 0,
+    searchScope: $('ru-search-scope').value.trim(),
+    showCount: $('ru-show-count').value.trim(),
+    showChars: $('ru-show-chars').value.trim(),
+    showMode: sm ? sm.value : 'text',
+    block: JSON.stringify(getRuBlockList())
+  });
+}
+
+/* 复制新建：弹窗与「编辑」完全一致，只是标题换「复制新建」、保存走新建；
+   未修改任何内容不允许创建（规则名必填且唯一，同名由服务端拦「规则名称已存在」） */
+function openRuCopy(id){
+  var it = S.ruIndex[id];
+  if (!it) return;
+  openRuEdit(id); // 复用编辑的回填（含匹配方式/显示设置/屏蔽清单联动）
+  S.editingRuId = 0; // 不指向原行 → 保存走新建
+  S.ruAction = 'copy';
+  $('ru-modal-title').textContent = '复制新建';
+  // 编辑弹窗不重置「单条/批量」单选，批量态下保存会走批量分支，这里强制单条
+  var radios = document.querySelectorAll('input[name="ru-mode"]');
+  for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === 'single');
+  setRuMode('single');
+  S.ruBaseline = ruSnapshot(); // 未修改任何内容不允许创建
+  toast('已自动填充原配置，修改后再保存');
 }
 
 // 解析批量/导入文本：每行 规则名称<分隔符>发件人<分隔符>收件人<分隔符>正文<分隔符>匹配方式（默认 Tab 分隔）
@@ -1079,6 +1124,7 @@ async function saveBatchRules(text, resultEl){
 }
 
 async function saveRule(){
+  if (S.ruAction === 'copy' && ruSnapshot() === S.ruBaseline) { toast('未修改任何内容，不允许创建'); return; }
   var modeEl = document.querySelector('input[name="ru-mode"]:checked');
   var mode = modeEl ? modeEl.value : 'single';
   if (!S.editingRuId && mode === 'batch') return saveBatchRules($('ru-batch-text').value, $('ru-batch-result'));
@@ -1103,7 +1149,7 @@ async function saveRule(){
       toast('保存成功');
     } else {
       await api('/api/rules', { method: 'POST', body: payload });
-      toast('添加成功');
+      toast(S.ruAction === 'copy' ? '复制新建成功' : '添加成功');
     }
     closeMask('mask-ru');
     loadRules();

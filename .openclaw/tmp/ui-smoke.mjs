@@ -12,7 +12,7 @@ import { JSDOM } from 'jsdom';
 const html = readFileSync('src/index.html', 'utf8');
 const js = readFileSync('src/admin.js', 'utf8');
 
-const hook = '\nwindow.__fwTest = { renderForwards: renderForwards, fwRemainTag: fwRemainTag, renderRules: renderRules };\n';
+const hook = '\nwindow.__fwTest = { renderForwards: renderForwards, fwRemainTag: fwRemainTag, renderRules: renderRules, S: S };\n';
 const cut = js.lastIndexOf('})();');
 if (cut < 0) throw new Error('admin.js 里找不到 IIFE 收尾');
 const patched = js.slice(0, cut) + hook + js.slice(cut);
@@ -81,11 +81,50 @@ ok(/height:\s*22px/.test(iconRule[0]) && /min-width:\s*22px/.test(iconRule[0]), 
 T.renderRules([
   { id: 11, name: '示例规则', sender: 'a@b.com', recipient: '', subject: '', body: '激活', match_type: 'equal', status: 1, created_at: '2026-01-01T00:00:00.000Z', search_scope: 5, show_count: 1, show_mode: 'text', block_list: '[]', show_chars: 500 },
 ]);
+T.S.ruIndex = { 11: { id: 11, name: '示例规则', sender: 'a@b.com', recipient: '', subject: '', body: '激活', match_type: 'equal', status: 1, created_at: '2026-01-01T00:00:00.000Z', search_scope: 5, show_count: 1, show_mode: 'text', block_list: '[]', show_chars: 500 } };
 const ruRow = window.document.querySelector('#ru-tbody tr');
 ok(!!ruRow, '规则列表能正常渲染');
-ok(ruRow.querySelectorAll('.ru-exp').length === 0, '行内「操作」列的导出按钮已移除');
-const acts = [...ruRow.querySelectorAll('.row-actions button')].map((b) => b.textContent.trim());
-ok(acts.join('/') === '编辑/删除', `行内操作只剩 编辑/删除（实际：${acts.join('/')}）`);
+const ruActs = [...ruRow.querySelectorAll('.row-actions button')].map((b) => b.textContent.trim());
+ok(ruActs.join('/') === '编辑/删除/📋', `规则操作列顺序 编辑/删除/📋（实际：${ruActs.join('/')}）`);
+const ruCopy = ruRow.querySelector('.ru-copy');
+ok(!!ruCopy && ruCopy.classList.contains('icon'), '规则复制按钮同为无边框图标按钮');
+ok(ruRow.querySelectorAll('.ru-exp').length === 0, '行内「操作」列的导出按钮保持移除');
+
+// 点击 → 弹「复制新建」，内容回填自原规则
+ruCopy.click();
+ok(window.document.getElementById('ru-modal-title').textContent === '复制新建', '弹窗标题为「复制新建」');
+ok(window.document.getElementById('mask-ru').style.display === 'flex', '复制弹窗已打开（与编辑同窗）');
+ok(window.document.getElementById('ru-name').value === '示例规则', '规则名回填自原规则');
+ok(window.document.getElementById('ru-body').value === '激活', '正文回填自原规则');
+
+// 未修改任何内容 → 不允许创建（不应发任何请求）
+const calls = [];
+window.fetch = async function(url, opts){
+  calls.push({ url: String(url), method: (opts && opts.method) || 'GET' });
+  return { status: 200, json: async () => ({ ok: true }) };
+};
+window.document.getElementById('ru-modal-save').click();
+await new Promise((r) => setTimeout(r, 30));
+const ruleCalls = () => calls.filter((c) => /\/api\/rules/.test(c.url));
+ok(ruleCalls().length === 0, '未修改时不会发规则请求（新建被拦下）');
+const tEl2 = window.document.getElementById('toast');
+ok(tEl2.textContent === '未修改任何内容，不允许创建', `未修改提示（实际：${tEl2.textContent}）`);
+
+// 改了规则名 → 走新建，且不碰原规则
+window.document.getElementById('ru-name').value = '示例规则-副本';
+window.document.getElementById('ru-modal-save').click();
+await new Promise((r) => setTimeout(r, 30));
+ok(ruleCalls().some((c) => c.method === 'POST' && /\/api\/rules$/.test(c.url)), '改名后走新建 POST /api/rules');
+ok(ruleCalls().every((c) => !/\/api\/rules\/\d+/.test(c.url)), '不走 PUT，原规则不被修改');
+ok(tEl2.textContent === '复制新建成功', `复制新建成功提示（实际：${tEl2.textContent}）`);
+
+// 同名规则 → 服务端拦（已有规则则新建不了）；顺手改一个字段避开「未修改」拦截
+window.fetch = async function(){ return { status: 400, json: async () => ({ error: '规则名称已存在' }) }; };
+window.document.getElementById('ru-name').value = '示例规则';
+window.document.getElementById('ru-sender').value = 'x@y.com';
+window.document.getElementById('ru-modal-save').click();
+await new Promise((r) => setTimeout(r, 30));
+ok(tEl2.textContent === '规则名称已存在', `已有规则提示（实际：${tEl2.textContent}）`);
 ok(window.document.getElementById('ru-export') !== null, '工具栏「导出选中」按钮保留');
 ok(window.document.getElementById('mask-rexp') !== null, '「批量导出规则」弹窗保留');
 // 工具栏导出链路必须还是通的（未勾选时应弹提示，而不是报错/无反应）
