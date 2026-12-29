@@ -181,6 +181,11 @@ eq(r.status, 200, '重新启用用户令牌 status 200');
 eq(r.body.type, 'user', '当前启用类型 = 用户令牌');
 eq(r.body.configured, true, 'configured = true');
 
+/* ================= 5. 版本不一致检测：旧前端字段明确报错 ================= */
+r = await call(ctx, '/api/settings', { method: 'POST', headers: H, body: { cfApiToken: 'someoldtoken' } });
+eq(r.status, 400, '旧字段 cfApiToken 被明确拒绝（而非静默忽略）');
+ok(/版本过旧/.test(r.body.error), '提示强制刷新页面');
+
 globalThis.fetch = realFetch;
 console.log(failures.length ? `❌ ${failures.length} 项失败 / 共 ${passed + failures.length} 项` : `通过 ${passed} 项断言，全部通过 ✅`);
 process.exit(failures.length ? 1 : 0);

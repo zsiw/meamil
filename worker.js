@@ -1824,6 +1824,11 @@ async function handleApi(request, env, url) {
 
   if (path === '/api/settings' && method === 'POST') {
     const body = await readBody(request);
+    // 版本不一致检测：旧版前端才会发 cfApiToken 字段（双槽位版本已拆分 cfApiTokenUser / cfApiTokenAccount），
+    // 明确报错而不是静默忽略，避免“提示已保存实际没存”的假象
+    if (body.cfApiToken !== undefined) {
+      return json({ error: '管理页面资源版本过旧（与后端不匹配），请强制刷新页面（Ctrl+F5）后重试' }, 400);
+    }
     const cfTouched =
       body.cfApiTokenUser !== undefined ||
       body.cfApiTokenAccount !== undefined ||

@@ -2522,6 +2522,8 @@ async function cfSave(){
     // 当前选中哪个类型，Token 就存进哪个槽位（各存各的）
     if (t) { if (S.cfType === 'account') body.cfApiTokenAccount = t; else body.cfApiTokenUser = t; }
     var r = await api('/api/settings', { method: 'POST', body: body });
+    // 后端版本不一致检测：双槽位后端必返回 type 字段，旧后端不会
+    if (!r || r.type === undefined) { toast('保存失败：后端版本过旧或未更新，请重新部署后再试'); return; }
     applyCfView(r);
     // 各框回显各自槽位的值
     $('cf-token-user').value = S.cfUserToken || '';
