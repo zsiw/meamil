@@ -2674,7 +2674,7 @@ function ruleAddrPure(s) {
 /* 规则链统一渲染（查询码页与 /?key=xxx 收码规则共用同一套样式）：
    lineStyle = 'plain' → 纯文本行「时间 | 正文」（查询码页老样式）；
    lineStyle = 'addr'  → 纯文本行「日期时间 | 发件地址 -> 收件地址 | 正文」（收码 API 入口，text/plain 原样）；
-   lineStyle = 'addr8' → 同 addr 行格式，但纯文本结果经 recvPlainPage 输出（全接码根入口，上下 6px、左右 6px）。
+   lineStyle = 'addr8' → 同 addr 行格式，但纯文本结果经 recvPlainPage 输出（全接码根入口，上下 6px、左右 8px）。
    rules 须已过滤启用状态；allRows 须为「最大搜索范围」前缀（同一排序，新→旧）。 */
 function renderRuleChain(rules, allRows, tz, lineStyle) {
   const parts = [];
@@ -2751,7 +2751,7 @@ function renderRuleChain(rules, allRows, tz, lineStyle) {
     else textLines.push(...p.lines);
   }
   if (!hasHtml) {
-    // 纯文本结果：addr = 收码 API text/plain 原样输出；addr8 = 全接码根入口（上下 6px、左右 6px 边距页）；查询码页 = 老 usms 纯文本页
+    // 纯文本结果：addr = 收码 API text/plain 原样输出；addr8 = 全接码根入口（上下 6px、左右 8px 边距页）；查询码页 = 老 usms 纯文本页
     if (lineStyle === 'addr8') return recvPlainPage(textLines.join('\n\n'));
     return lineStyle === 'addr' ? recvPlainText(textLines.join('\n\n')) : plainTextResponse(textLines.join('\n\n'));
   }
@@ -3895,7 +3895,7 @@ function recvPlainPage(text, status) {
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
     '<title>Meamil 邮箱查询</title><style>' +
     'html,body{margin:0;padding:0}' +
-    'pre{margin:0;padding:6px 6px;white-space:pre-wrap;word-wrap:break-word}' +
+    'pre{margin:0;padding:6px 8px;white-space:pre-wrap;word-wrap:break-word}' +
     '</style></head><body><pre>' + escapeHtml(String(text == null ? '' : text)) + '</pre></body></html>';
   return new Response(page, {
     status: status || 200,
@@ -3929,7 +3929,7 @@ function recvPlainLine(row, tz) {
 
 /* 收码显示规则（key_rules，系统设置 → 收码规则 卡片，只设一条）：与查询码页同一套规则链（renderRuleChain），
    区别：搜索范围取全库最近 X 封收件（不限邮箱）；纯文本行格式「日期时间 | 发件地址 -> 收件地址 | 正文」，
-   纯文本结果经 recvPlainPage 输出（等宽纯文本观感，上下边距 6px、左右 6px）。 */
+   纯文本结果经 recvPlainPage 输出（等宽纯文本观感，上下边距 6px、左右 8px）。 */
 async function recvKeyRulePage(db, rules) {
   const tz = await getSetting(db, 'mailTime', 'original');
   const maxScope = rules.reduce((m, r) => Math.max(m, Math.max(1, Math.min(1000, parseInt(r.search_scope, 10) || 5))), 1);
@@ -3942,7 +3942,7 @@ async function recvKeyRulePage(db, rules) {
 }
 
 /* 查看页默认显示（未设置规则）：最新 15 封纯文本，每封一行「日期时间 | 发件地址 -> 收件地址 | 正文」，
-   条目间空行分隔，经 recvPlainPage 输出（等宽纯文本观感，上下边距 6px、左右 6px）。 */
+   条目间空行分隔，经 recvPlainPage 输出（等宽纯文本观感，上下边距 6px、左右 8px）。 */
 async function recvDefaultView(db) {
   const tz = await getSetting(db, 'mailTime', 'original');
   const rows =
