@@ -369,8 +369,8 @@ eq(r.body.code, 404, '无效查询码 → code 404');
 /* --- L2. 根路径全库接码入口 GET /?key=*** （mymail-api 风格纯文本） --- */
 r = await call('/?key=' + KEY);
 eq(r.status, 200, 'GET /?key=*** catch-all');
-ok(String(r.headers.get('content-type')).includes('text/html'), '根入口纯文本走 8px 边距页（HTML 包装）');
-ok(String(r.body).indexOf('pre{margin:0;padding:8px') > 0, '根入口页面四周边距固定 8px');
+ok(String(r.headers.get('content-type')).includes('text/html'), '根入口纯文本走 0/6px 边距页（HTML 包装）');
+ok(String(r.body).indexOf('pre{margin:0;padding:0 6px') > 0, '根入口页面上下边距 0、左右 6px');
 eq(preOf(r.body).trim().split('\n\n').length, 4, '根入口无条件全库拉取（4 封全在，空行分隔）');
 ok(preOf(r.body).indexOf('654321') > 0, '根入口纯文本输出含正文');
 r = await call('/?key=' + KEY + '&limit=2');
