@@ -2573,15 +2573,15 @@ function ruleFieldHit(value, keywords) {
    四个条件全空 = 匹配所有邮件（catch-all）。规则管理/收码规则入库时强制至少一项，
    只有「转发配置」允许全空（“把所有来信都转发走”是最常见的诉求）。 */
 /* 自动建号 → 绑定「全接收」规则（仅通配自动创建的邮箱，手动添加不受影响）：
-   四项匹配条件全空 = 匹配所有邮件（ruleMatchMail），搜索范围/显示数量取上限 1000，
-   使查询码页直接显示全部来信；规则不存在则自动创建（规则管理里可见可编辑）。 */
+   四项匹配条件全空 = 匹配所有邮件（ruleMatchMail），搜索范围/显示数量取 30，
+   使查询码页直接显示来信；规则不存在则自动创建（规则管理里可见可编辑）。 */
 async function bindCatchAllRule(db, mailboxId) {
   try {
     let rule = await db.prepare("SELECT id FROM rules WHERE name = '全接收' ORDER BY id ASC LIMIT 1").first();
     if (!rule) {
       await db
         .prepare(
-          "INSERT INTO rules (name, sender, recipient, subject, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES ('全接收','','','','','contains',1,?,1000,1000,'text','[]',500)"
+          "INSERT INTO rules (name, sender, recipient, subject, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES ('全接收','','','','','contains',1,?,30,30,'text','[]',500)"
         )
         .bind(nowISO())
         .run();

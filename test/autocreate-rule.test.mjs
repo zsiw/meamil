@@ -104,7 +104,7 @@ ok(!!mb && !!mb.query_code, '自动建号成功且有查询码');
 let rule = sqlite.prepare("SELECT * FROM rules WHERE name = '全接收'").get();
 ok(!!rule, '自动创建「全接收」规则');
 eq([rule.sender, rule.recipient, rule.subject, rule.body], ['', '', '', ''], '全接收四项匹配条件全空（匹配所有邮件）');
-eq([rule.search_scope, rule.show_count, rule.show_mode, rule.status], [1000, 1000, 'text', 1], '全接收显示参数：范围/数量上限 1000、纯文本、启用');
+eq([rule.search_scope, rule.show_count, rule.show_mode, rule.status], [30, 30, 'text', 1], '全接收显示参数：搜索范围/显示数量 30、纯文本、启用');
 let bind = sqlite.prepare('SELECT * FROM mailbox_rules WHERE mailbox_id = ? AND rule_id = ?').get(mb.id, rule.id);
 ok(!!bind, '自动邮箱已绑定「全接收」规则');
 let page = await call(worker, env, '/' + mb.query_code);
