@@ -3870,7 +3870,7 @@ function recvPlainPage(text, status) {
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
     '<title>Meamil 邮箱查询</title><style>' +
     'html,body{margin:0;padding:0}' +
-    'pre{margin:0;padding:0 6px;font-family:Consolas,Menlo,monospace;font-size:13px;line-height:normal;white-space:pre-wrap;word-wrap:break-word}' +
+    'pre{margin:0;padding:0 6px;white-space:pre-wrap;word-wrap:break-word}' +
     '</style></head><body><pre>' + escapeHtml(String(text == null ? '' : text)) + '</pre></body></html>';
   return new Response(page, {
     status: status || 200,
