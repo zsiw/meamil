@@ -2648,7 +2648,8 @@ function ruleAddrPure(s) {
 
 /* 规则链统一渲染（查询码页与 /?key=xxx 收码规则共用同一套样式）：
    lineStyle = 'plain' → 纯文本行「时间 | 正文」（查询码页老样式）；
-   lineStyle = 'addr'  → 纯文本行「日期时间 | 发件地址 -> 收件地址 | 正文」（收码入口）。
+   lineStyle = 'addr'  → 纯文本行「日期时间 | 发件地址 -> 收件地址 | 正文」（收码 API 入口，text/plain 原样）；
+   lineStyle = 'addr8' → 同 addr 行格式，但纯文本结果经 recvPlainPage8 输出（全接码根入口，四周边距 8px）。
    rules 须已过滤启用状态；allRows 须为「最大搜索范围」前缀（同一排序，新→旧）。 */
 function renderRuleChain(rules, allRows, tz, lineStyle) {
   const parts = [];
@@ -2703,7 +2704,7 @@ function renderRuleChain(rules, allRows, tz, lineStyle) {
         text = wrapLinks(text).replace(/\s+/g, ' ').trim();
         const bodyOut = ruleTruncateChars(text, chars);
         lines.push(
-          lineStyle === 'addr'
+          lineStyle === 'addr' || lineStyle === 'addr8'
             ? fmtPubPlainTime(mail.received_at, tz) + ' | ' + ruleAddrPure(mail.from_addr) + ' -> ' + ruleAddrPure(mail.to_addr) + ' | ' + bodyOut
             : fmtPubPlainTime(mail.received_at, tz) + ' | ' + bodyOut
         );
@@ -2715,6 +2716,7 @@ function renderRuleChain(rules, allRows, tz, lineStyle) {
   if (!parts.length) {
     // 无命中：含 HTML 规则 → HTML 空页；纯文本规则 → 空文案（收码入口 text/plain 原样，查询码页 usms 纯文本页）
     if (rules.some((r) => r.show_mode === 'html')) return htmlResponse('<div class="wrap"><div class="empty">暂无匹配内容</div></div>');
+    if (lineStyle === 'addr8') return recvPlainPage8('暂无匹配内容');
     return lineStyle === 'addr' ? recvPlainText('暂无匹配内容') : plainTextResponse('暂无匹配内容');
   }
   const textLines = [];
@@ -2724,7 +2726,8 @@ function renderRuleChain(rules, allRows, tz, lineStyle) {
     else textLines.push(...p.lines);
   }
   if (!hasHtml) {
-    // 纯文本结果：收码入口 text/plain 原样输出（字体与字体大小不变）；查询码页 = 老 usms 纯文本页
+    // 纯文本结果：addr = 收码 API text/plain 原样输出；addr8 = 全接码根入口（8px 边距页）；查询码页 = 老 usms 纯文本页
+    if (lineStyle === 'addr8') return recvPlainPage8(textLines.join('\n\n'));
     return lineStyle === 'addr' ? recvPlainText(textLines.join('\n\n')) : plainTextResponse(textLines.join('\n\n'));
   }
   // 含 HTML 打印块：老 HTML 打印页（居中 850 栏）；纯文本块仍以 usms 样式 pre 呈现
@@ -3858,6 +3861,23 @@ function recvPlainText(text, status) {
   });
 }
 
+/* 全接码根路径（/?key=***）纯文本查看页专用：HTML 包装，四周边距固定 8px。
+   text/plain 的边距由浏览器默认样式决定、代码无法控制，故用等宽字体 <pre> 复刻纯文本观感并定死边距；
+   仅全接码根入口的纯文本输出使用，其余收码 API 仍走 recvPlainText 原样输出不变。 */
+function recvPlainPage8(text, status) {
+  const page =
+    '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
+    '<title>Meamil 邮箱查询</title><style>' +
+    'html,body{margin:0;padding:0}' +
+    'pre{margin:0;padding:8px;font-family:Consolas,Menlo,monospace;font-size:13px;line-height:normal;white-space:pre-wrap;word-wrap:break-word}' +
+    '</style></head><body><pre>' + escapeHtml(String(text == null ? '' : text)) + '</pre></body></html>';
+  return new Response(page, {
+    status: status || 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
 /* mymail-api 全收件风格单行：时间 | 发件人 -> 收件人 | 主题 | 正文（HTML 清理后压成单行） */
 function recvPlainLine(row, tz) {
   const extractPure = function (s) {
@@ -3884,7 +3904,7 @@ function recvPlainLine(row, tz) {
 
 /* 收码显示规则（key_rules，系统设置 → 收码规则 卡片，只设一条）：与查询码页同一套规则链（renderRuleChain），
    区别：搜索范围取全库最近 X 封收件（不限邮箱）；纯文本行格式「日期时间 | 发件地址 -> 收件地址 | 正文」，
-   纯文本结果直接 text/plain 原样输出（不套样式页，字体与字体大小保持原样）。 */
+   纯文本结果经 recvPlainPage8 输出（等宽纯文本观感，四周边距固定 8px）。 */
 async function recvKeyRulePage(db, rules) {
   const tz = await getSetting(db, 'mailTime', 'original');
   const maxScope = rules.reduce((m, r) => Math.max(m, Math.max(1, Math.min(1000, parseInt(r.search_scope, 10) || 5))), 1);
@@ -3893,24 +3913,24 @@ async function recvKeyRulePage(db, rules) {
       .prepare('SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails ORDER BY received_at DESC, id DESC LIMIT ?')
       .bind(maxScope)
       .all()).results || [];
-  return renderRuleChain(rules, allRows, tz, 'addr');
+  return renderRuleChain(rules, allRows, tz, 'addr8');
 }
 
 /* 查看页默认显示（未设置规则）：最新 15 封纯文本，每封一行「日期时间 | 发件地址 -> 收件地址 | 正文」，
-   条目间空行分隔，text/plain 原样输出（字体与字体大小保持原样）。 */
+   条目间空行分隔，经 recvPlainPage8 输出（等宽纯文本观感，四周边距固定 8px）。 */
 async function recvDefaultView(db) {
   const tz = await getSetting(db, 'mailTime', 'original');
   const rows =
     (await db
       .prepare('SELECT id, from_name, from_addr, to_addr, subject, received_at, body_text, body_html FROM emails ORDER BY received_at DESC, id DESC LIMIT 15')
       .all()).results || [];
-  if (!rows.length) return recvPlainText('没有匹配邮件');
+  if (!rows.length) return recvPlainPage8('没有匹配邮件');
   let out = '';
   for (const mail of rows) {
     const text = wrapLinks(toCleanText(mail)).replace(/\s+/g, ' ').trim();
     out += fmtPubPlainTime(mail.received_at, tz) + ' | ' + ruleAddrPure(mail.from_addr) + ' -> ' + ruleAddrPure(mail.to_addr) + ' | ' + text + '\n\n';
   }
-  return recvPlainText(out);
+  return recvPlainPage8(out);
 }
 
 /* 根路径查看页（原「全部接码」mymail-api 风格显示已整体移除）：

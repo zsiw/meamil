@@ -91,6 +91,13 @@ function withKey(method, path, body) {
   return call(path, { method, body, headers: { 'x-admin-auth': KEY } });
 }
 
+// 全接码 8px 边距页：精确提取 <pre> 内纯文本并还原转义（不含页面结构的换行）
+function preOf(html) {
+  const m = String(html || '').match(/<pre>([\s\S]*)<\/pre>/);
+  if (!m) return String(html || '');
+  return m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+}
+
 // HTML 页面里的纯文本提取（htmlResponse 正文），用于断言 HTML 显示方式
 function pageText(html) {
   return String(html || '')
@@ -144,11 +151,11 @@ insMail.run(
 /* --- A. 未设置规则 → 默认显示：最新 15 封纯文本（text/plain），行格式无主题 --- */
 let r = await withKey('GET', '/?key=' + KEY);
 eq(r.status, 200, 'A1 默认显示 200');
-ok(String(r.headers.get('content-type')).includes('text/plain'), 'A2 默认显示 text/plain 原样（字体不变）');
-ok(!String(r.headers.get('content-type')).includes('html'), 'A2b 不是 HTML 样式页');
-ok(r.text.includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'A3 行格式=「日期时间 | 发件地址 -> 收件地址 | 正文」');
-ok(!r.text.includes('Login alert') && !r.text.includes('[GitHub] Please verify'), 'A4 默认显示不含主题');
-eq(r.text.split('\n\n').filter((s) => s.trim()).length, 3, 'A5 默认显示全部 3 封（上限 15）');
+ok(String(r.headers.get('content-type')).includes('text/html'), 'A2 默认显示走 8px 边距页（HTML 包装）');
+ok(r.text.includes('pre{margin:0;padding:8px'), 'A2b 四周边距固定 8px');
+ok(pageText(r.text).includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'A3 行格式=「日期时间 | 发件地址 -> 收件地址 | 正文」');
+ok(!pageText(r.text).includes('Login alert') && !pageText(r.text).includes('[GitHub] Please verify'), 'A4 默认显示不含主题');
+eq(pageText(r.text).split('\n\n').filter((s) => s.trim()).length, 3, 'A5 默认显示全部 3 封（上限 15）');
 
 /* --- B. 鉴权 fail-closed（envelope：HTTP 200 + code 401） --- */
 r = await call('/?key=wrongkey999');
@@ -176,16 +183,16 @@ await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids
 /* --- D. 设置规则后按规则显示（取代默认显示），纯文本 text/plain --- */
 r = await withKey('GET', '/?key=' + KEY);
 eq(r.status, 200, 'D1 规则显示 200');
-ok(String(r.headers.get('content-type')).includes('text/plain'), 'D2 规则纯文本也是 text/plain 原样');
-ok(r.text.includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'D3 规则行格式=「日期时间 | 发件地址 -> 收件地址 | 正文」');
-ok(!r.text.includes('Login alert'), 'D4 规则输出不含主题');
-ok(r.text.includes('code intro'), 'D5 正文出现在规则输出');
+ok(String(r.headers.get('content-type')).includes('text/html') && r.text.includes('pre{margin:0;padding:8px'), 'D2 规则纯文本也走 8px 边距页');
+ok(pageText(r.text).includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'D3 规则行格式=「日期时间 | 发件地址 -> 收件地址 | 正文」');
+ok(!pageText(r.text).includes('Login alert'), 'D4 规则输出不含主题');
+ok(pageText(r.text).includes('code intro'), 'D5 正文出现在规则输出');
 
 /* --- E. 显示数量 / 搜索范围 --- */
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '两封', body: 'code', match_type: 'contains', show_count: 2, search_scope: 10 } });
 eq(r.status, 200, 'E1 创建显示数量 2 的规则');
 r = await withKey('GET', '/?key=' + KEY);
-let t2 = r.text;
+let t2 = pageText(r.text);
 ok(t2.includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'E2a 显示数量 2 → 命中里最新第 1 封');
 ok(t2.includes('2026-01-02 11:00:00 | noreply@github.com -> demo@example.com | '), 'E2b 显示数量 2 → 命中里最新第 2 封');
 ok(!t2.includes('2026-01-02 10:00:00'), 'E2c 显示数量 2 → 第 3 封不显示');
@@ -196,7 +203,7 @@ await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '仅最新', sender: 'github', body: 'code', match_type: 'contains', search_scope: 1, show_count: 5 } });
 eq(r.status, 200, 'E3 创建搜索范围 1 的规则');
 r = await withKey('GET', '/?key=' + KEY);
-t2 = r.text;
+t2 = pageText(r.text);
 ok(!t2.includes('2026-01-02 11:00:00 | noreply@github.com'), 'E4 搜索范围 1：更旧的命中邮件不参与显示');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
@@ -205,17 +212,17 @@ for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', h
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '等值命中', sender: 'github', body: 'code', match_type: 'equal', search_scope: 10 } });
 eq(r.status, 200, 'F1 创建等值规则');
 r = await withKey('GET', '/?key=' + KEY);
-ok(r.text.includes('2026-01-02 12:00:00'), 'F2 等值：发件人+正文都命中才通过');
+ok(pageText(r.text).includes('2026-01-02 12:00:00'), 'F2 等值：发件人+正文都命中才通过');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '等值不中', sender: 'github', body: 'not-here', match_type: 'equal', search_scope: 10 } });
 r = await withKey('GET', '/?key=' + KEY);
-ok(!r.text.includes('12:00:00'), 'F3 等值：任一条件不满足即不通过');
+ok(!pageText(r.text).includes('12:00:00'), 'F3 等值：任一条件不满足即不通过');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '包含任一', sender: 'no-such-sender', body: 'code', match_type: 'contains', search_scope: 10 } });
 r = await withKey('GET', '/?key=' + KEY);
-ok(r.text.includes('12:00:00'), 'F4 包含：任一条件满足即通过');
+ok(pageText(r.text).includes('12:00:00'), 'F4 包含：任一条件满足即通过');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 
@@ -223,19 +230,19 @@ for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', h
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { subject: 'Login alert', match_type: 'contains', search_scope: 10 } });
 eq(r.status, 200, 'S1 创建仅主题命中规则');
 r = await withKey('GET', '/?key=' + KEY);
-ok(r.text.includes('2026-01-02 12:00:00'), 'S2 主题命中：主题匹配的邮件入选');
-ok(!r.text.includes('2026-01-02 11:00:00') && !r.text.includes('2026-01-02 10:00:00'), 'S3 主题命中：主题不匹配的邮件不选');
+ok(pageText(r.text).includes('2026-01-02 12:00:00'), 'S2 主题命中：主题匹配的邮件入选');
+ok(!pageText(r.text).includes('2026-01-02 11:00:00') && !pageText(r.text).includes('2026-01-02 10:00:00'), 'S3 主题命中：主题不匹配的邮件不选');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { subject: 'verify|order', match_type: 'contains', search_scope: 10, show_count: 5 } });
 eq(r.status, 200, 'S4 创建主题多关键词规则');
 r = await withKey('GET', '/?key=' + KEY);
-ok(r.text.includes('2026-01-02 11:00:00') && r.text.includes('2026-01-02 10:00:00') && !r.text.includes('2026-01-02 12:00:00'), 'S5 主题多关键词 | 为或');
+ok(pageText(r.text).includes('2026-01-02 11:00:00') && pageText(r.text).includes('2026-01-02 10:00:00') && !pageText(r.text).includes('2026-01-02 12:00:00'), 'S5 主题多关键词 | 为或');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { subject: 'verify', body: 'code', match_type: 'equal', search_scope: 10 } });
 r = await withKey('GET', '/?key=' + KEY);
-ok(r.text.includes('2026-01-02 11:00:00'), 'S6 等值：主题+正文都命中才通过');
+ok(pageText(r.text).includes('2026-01-02 11:00:00'), 'S6 等值：主题+正文都命中才通过');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 
@@ -254,7 +261,7 @@ r = await call('/api/keyRules', {
 });
 eq(r.status, 200, 'G1 创建屏蔽清单规则');
 r = await withKey('GET', '/?key=' + KEY);
-t2 = r.text;
+t2 = pageText(r.text);
 ok(!t2.includes('HEADER-MARK') && !t2.includes('FOOTER-MARK') && !t2.includes('secret part'), 'G2 屏蔽清单删除 开始→结尾 整段（含标记）');
 ok(t2.includes('code intro') && t2.includes('tail text'), 'G3 屏蔽清单保留段外正文');
 ok(!t2.includes('padding characters'), 'G4 显示字符数截断生效');
@@ -267,18 +274,18 @@ eq(r.status, 200, 'H0a 创建旧规则（匹配正文 code）');
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { sender: 'shop', match_type: 'contains', search_scope: 10 } });
 eq(r.status, 200, 'H0b 创建新规则（匹配发件人 shop）');
 r = await withKey('GET', '/?key=' + KEY);
-t2 = r.text;
+t2 = pageText(r.text);
 ok(t2.includes('2026-01-02 10:00:00') && !t2.includes('2026-01-02 12:00:00'), 'H1 不带参数：只跑最新一条规则');
 r = await withKey('GET', '/?key=' + KEY + '&rule=' + encodeURIComponent('规则甲'));
 eq(r.status, 200, 'H2 ?rule= 已下线：不再 404，参数被忽略');
-ok(r.text.includes('2026-01-02 10:00:00') && !r.text.includes('2026-01-02 12:00:00'), 'H3 忽略 ?rule= 后仍只跑最新一条');
+ok(pageText(r.text).includes('2026-01-02 10:00:00') && !pageText(r.text).includes('2026-01-02 12:00:00'), 'H3 忽略 ?rule= 后仍只跑最新一条');
 d = await call('/api/keyRules', { headers: { cookie } });
 let jiaId = (d.body.items || [])[0].id;
 r = await call('/api/keyRules/' + jiaId, { method: 'PUT', headers: { cookie }, body: { status: 0 } });
 eq(r.status, 200, 'H5 status 仍可存档（仅存档）');
 r = await withKey('GET', '/?key=' + KEY);
 eq(r.status, 200, 'H6 status 不影响显示（开关已移除）');
-ok(r.text.includes('2026-01-02 10:00:00'), 'H7 停用存档后规则照常显示');
+ok(pageText(r.text).includes('2026-01-02 10:00:00'), 'H7 停用存档后规则照常显示');
 
 /* --- I. HTML 显示方式（沙箱 iframe 整页打印） --- */
 d = await call('/api/keyRules', { headers: { cookie } });
@@ -300,10 +307,10 @@ for (let i = 0; i < 20; i++) {
 }
 r = await withKey('GET', '/?key=' + KEY);
 eq(r.status, 200, 'J1 默认显示 200');
-ok(String(r.headers.get('content-type')).includes('text/plain'), 'J2 默认显示 text/plain');
-eq(r.text.split('\n\n').filter((s) => s.trim()).length, 15, 'J3 默认显示上限 15 封');
-ok(r.text.startsWith('2026-01-02 10:19:00 | s19@example.com -> demo@example.com | '), 'J4 最新一封在最前');
-ok(!r.text.includes('2026-01-02 10:00:00'), 'J5 第 16 封起不显示');
+ok(String(r.headers.get('content-type')).includes('text/html') && r.text.includes('pre{margin:0;padding:8px'), 'J2 默认显示走 8px 边距页');
+eq(pageText(r.text).split('\n\n').filter((s) => s.trim()).length, 15, 'J3 默认显示上限 15 封');
+ok(preOf(r.text).startsWith('2026-01-02 10:19:00 | s19@example.com -> demo@example.com | '), 'J4 最新一封在最前');
+ok(!pageText(r.text).includes('2026-01-02 10:00:00'), 'J5 第 16 封起不显示');
 
 /* --- K. 部分更新：卡片「显示设置」只传三个字段，其余字段按原记录回填（不丢字段） --- */
 d = await call('/api/keyRules', { headers: { cookie } });
@@ -363,19 +370,19 @@ for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', h
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '多关键词', sender: 'shop|github', match_type: 'contains', search_scope: 10, show_count: 5 } });
 eq(r.status, 200, 'M1 创建发件人多关键词规则');
 r = await withKey('GET', '/?key=' + KEY);
-t2 = r.text;
+t2 = pageText(r.text);
 ok(t2.includes('2026-01-02 10:00:00 | shop@example.com -> demo@example.com | ') && t2.includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'M2 发件人 | 多关键词任一命中');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '收件人多', recipient: 'demo|other', match_type: 'contains', search_scope: 10, show_count: 5 } });
 r = await withKey('GET', '/?key=' + KEY);
-t2 = r.text;
+t2 = pageText(r.text);
 ok(t2.includes('2026-01-02 10:00:00') && t2.includes('2026-01-02 12:00:00'), 'M3 收件人 | 多关键词任一命中');
 d = await call('/api/keyRules', { headers: { cookie } });
 for (const it of d.body.items) await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids: [it.id] } });
 r = await call('/api/keyRules', { method: 'POST', headers: { cookie }, body: { name: '等值多', sender: 'shop|zzz', body: 'code', match_type: 'equal', search_scope: 10, show_count: 5 } });
 r = await withKey('GET', '/?key=' + KEY);
-t2 = r.text;
+t2 = pageText(r.text);
 ok(t2.includes('2026-01-02 10:00:00') && !t2.includes('2026-01-02 11:00:00') && !t2.includes('2026-01-02 12:00:00'), 'M4 等值 + 多关键词：命中 shop|zzz 且含 code 才通过');
 
 /* ---------------- 汇总 ---------------- */
