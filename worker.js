@@ -84,6 +84,9 @@ export default {
           .bind(to, 1, nowISO(), code)
           .run();
         await logActivity(env.db, 'mailbox', '来信自动创建邮箱 ' + to + '（查询码 ' + code + '）');
+        // 仅自动建号的邮箱：绑定「全接收」规则，查询码页直接显示全部来信（手动添加的邮箱不受影响）
+        const created = await env.db.prepare('SELECT id FROM mailboxes WHERE address = ?').bind(to).first();
+        if (created) await bindCatchAllRule(env.db, created.id);
       }
 
       const raw = await new Response(message.raw).text();
@@ -2569,6 +2572,28 @@ function ruleFieldHit(value, keywords) {
    每个条件都是关键字包含匹配（发件人/收件人 = 邮箱地址关键字）；多关键词都用 | 分隔、条件内为或
    四个条件全空 = 匹配所有邮件（catch-all）。规则管理/收码规则入库时强制至少一项，
    只有「转发配置」允许全空（“把所有来信都转发走”是最常见的诉求）。 */
+/* 自动建号 → 绑定「全接收」规则（仅通配自动创建的邮箱，手动添加不受影响）：
+   四项匹配条件全空 = 匹配所有邮件（ruleMatchMail），搜索范围/显示数量取上限 1000，
+   使查询码页直接显示全部来信；规则不存在则自动创建（规则管理里可见可编辑）。 */
+async function bindCatchAllRule(db, mailboxId) {
+  try {
+    let rule = await db.prepare("SELECT id FROM rules WHERE name = '全接收' ORDER BY id ASC LIMIT 1").first();
+    if (!rule) {
+      await db
+        .prepare(
+          "INSERT INTO rules (name, sender, recipient, subject, body, match_type, status, created_at, search_scope, show_count, show_mode, block_list, show_chars) VALUES ('全接收','','','','','contains',1,?,1000,1000,'text','[]',500)"
+        )
+        .bind(nowISO())
+        .run();
+      rule = await db.prepare("SELECT id FROM rules WHERE name = '全接收' ORDER BY id ASC LIMIT 1").first();
+      await logActivity(db, 'rule', '自动创建「全接收」规则（通配自动建号默认绑定）');
+    }
+    if (rule && rule.id) {
+      await db.prepare('INSERT OR IGNORE INTO mailbox_rules (mailbox_id, rule_id) VALUES (?, ?)').bind(mailboxId, rule.id).run();
+    }
+  } catch (e) {}
+}
+
 function ruleMatchMail(rule, mail, cleanOf) {
   const hits = [];
   const senderKws = ruleKws(rule.sender);
