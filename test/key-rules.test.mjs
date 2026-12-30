@@ -151,8 +151,8 @@ insMail.run(
 /* --- A. 未设置规则 → 默认显示：最新 15 封纯文本（text/plain），行格式无主题 --- */
 let r = await withKey('GET', '/?key=' + KEY);
 eq(r.status, 200, 'A1 默认显示 200');
-ok(String(r.headers.get('content-type')).includes('text/html'), 'A2 默认显示走 0/6px 边距页（HTML 包装）');
-ok(r.text.includes('pre{margin:0;padding:0 6px'), 'A2b 四周边距固定 8px');
+ok(String(r.headers.get('content-type')).includes('text/html'), 'A2 默认显示走 6px 边距页（HTML 包装）');
+ok(r.text.includes('pre{margin:0;padding:6px 6px'), 'A2b 四周边距固定 8px');
 ok(pageText(r.text).includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'A3 行格式=「日期时间 | 发件地址 -> 收件地址 | 正文」');
 ok(!pageText(r.text).includes('Login alert') && !pageText(r.text).includes('[GitHub] Please verify'), 'A4 默认显示不含主题');
 eq(pageText(r.text).split('\n\n').filter((s) => s.trim()).length, 3, 'A5 默认显示全部 3 封（上限 15）');
@@ -183,7 +183,7 @@ await call('/api/keyRules', { method: 'DELETE', headers: { cookie }, body: { ids
 /* --- D. 设置规则后按规则显示（取代默认显示），纯文本 text/plain --- */
 r = await withKey('GET', '/?key=' + KEY);
 eq(r.status, 200, 'D1 规则显示 200');
-ok(String(r.headers.get('content-type')).includes('text/html') && r.text.includes('pre{margin:0;padding:0 6px'), 'D2 规则纯文本也走 0/6px 边距页');
+ok(String(r.headers.get('content-type')).includes('text/html') && r.text.includes('pre{margin:0;padding:6px 6px'), 'D2 规则纯文本也走 6px 边距页');
 ok(pageText(r.text).includes('2026-01-02 12:00:00 | noreply@github.com -> other@example.com | '), 'D3 规则行格式=「日期时间 | 发件地址 -> 收件地址 | 正文」');
 ok(!pageText(r.text).includes('Login alert'), 'D4 规则输出不含主题');
 ok(pageText(r.text).includes('code intro'), 'D5 正文出现在规则输出');
@@ -307,7 +307,7 @@ for (let i = 0; i < 20; i++) {
 }
 r = await withKey('GET', '/?key=' + KEY);
 eq(r.status, 200, 'J1 默认显示 200');
-ok(String(r.headers.get('content-type')).includes('text/html') && r.text.includes('pre{margin:0;padding:0 6px'), 'J2 默认显示走 0/6px 边距页');
+ok(String(r.headers.get('content-type')).includes('text/html') && r.text.includes('pre{margin:0;padding:6px 6px'), 'J2 默认显示走 6px 边距页');
 eq(pageText(r.text).split('\n\n').filter((s) => s.trim()).length, 15, 'J3 默认显示上限 15 封');
 ok(preOf(r.text).startsWith('2026-01-02 10:19:00 | s19@example.com -> demo@example.com | '), 'J4 最新一封在最前');
 ok(!pageText(r.text).includes('2026-01-02 10:00:00'), 'J5 第 16 封起不显示');
